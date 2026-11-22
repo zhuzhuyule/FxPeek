@@ -24,23 +24,53 @@
   let selCard = null;
   let activeCardUpdater = null;
 
-  // 页面环境缓存（DIAG-11）
+  // 页面环境缓存（DIAG-11 + v1.4.1 语言与同页 ¥ 一致性画像）
   const pageEnv = {
     host: (typeof location !== 'undefined' ? location.hostname : '').toLowerCase(),
     docLang: '',
     pageCurrency: null,
     pageHasKana: false,
+    pageHasChinese: false,
+    pageYenHint: null,
     isJaHost: false,
     isCnHost: false
   };
 
-  function refreshPageEnv() {
+  function refreshPageYenProfile(rootEl) {
+    const prevHint = pageEnv.pageYenHint;
+    pageEnv.docLang = (document.documentElement && document.documentElement.lang || '').toLowerCase();
+    if (!pageEnv.pageCurrency) {
+      pageEnv.pageCurrency = FXP.extractPageCurrencyHint(document);
+    }
+    const hasBodyText = Boolean(document.body && (document.body.textContent || '').trim());
+    const sampleRoot = hasBodyText ? document : (rootEl || document);
+    const profile = FXP.samplePageYenProfile(sampleRoot, pageEnv);
+    pageEnv.pageHasKana = profile.pageHasKana;
+    pageEnv.pageHasChinese = profile.pageHasChinese;
+    pageEnv.pageYenHint = profile.pageYenHint;
+    return { prevHint, nextHint: pageEnv.pageYenHint };
+  }
+
+  function refreshPageEnv(rootEl) {
     pageEnv.host = (typeof location !== 'undefined' ? location.hostname : '').toLowerCase();
     pageEnv.docLang = (document.documentElement && document.documentElement.lang || '').toLowerCase();
     pageEnv.isJaHost = FXP.isJapaneseHost(pageEnv.host);
     pageEnv.isCnHost = FXP.isChineseHost(pageEnv.host);
     pageEnv.pageCurrency = FXP.extractPageCurrencyHint(document);
-    pageEnv.pageHasKana = FXP.samplePageHasJapaneseKana(document);
+    refreshPageYenProfile(rootEl);
+  }
+
+  // 扩展自身移除节点打标，用于区分宿主框架（idom/React/Vue）外部擦除（v1.4.1）
+  function removeExtensionNode(el) {
+    if (!el) return;
+    if (el.nodeType === 1 && el.dataset) {
+      el.dataset.fxSelfRemoved = '1';
+    }
+    if (typeof el.remove === 'function') {
+      el.remove();
+    } else if (el.parentNode) {
+      el.parentNode.removeChild(el);
+    }
   }
 
   // ---------- 存储同步 ----------
@@ -192,18 +222,37 @@
       const btnType = (el.getAttribute('type') || '').toLowerCase();
       if (btnType === 'submit' || btnType === 'reset') return true;
     }
-    if (FXP.isVisuallyHiddenElement(el)) return true;
+    if (FXP.isVisuallyHiddenElement(el) || FXP.isA11yScreenReaderTwin(el)) return true;
     return false;
+  }
+
+  function hasSkippableSelfOrAncestor(el, skipCache) {
+    let cur = el;
+    const trail = [];
+    let skipped = false;
+    while (cur && cur !== document.body && cur !== document.documentElement) {
+      if (skipCache && skipCache.has(cur)) {
+        skipped = skipCache.get(cur);
+        break;
+      }
+      trail.push(cur);
+      if (isSkippableElement(cur)) {
+        skipped = true;
+        break;
+      }
+      cur = cur.parentElement;
+    }
+    if (skipCache) {
+      for (let i = 0; i < trail.length; i++) {
+        skipCache.set(trail[i], skipped);
+      }
+    }
+    return skipped;
   }
 
   function isSkippableTextNode(textNode) {
     if (!textNode || textNode.nodeType !== 3) return true;
-    let cur = textNode.parentElement;
-    while (cur && cur !== document.body && cur !== document.documentElement) {
-      if (isSkippableElement(cur)) return true;
-      cur = cur.parentElement;
-    }
-    return false;
+    return hasSkippableSelfOrAncestor(textNode.parentElement, null);
   }
 
   function getDirectContainerBadge(el) {
@@ -228,7 +277,8 @@
 
   function scanStructuredContainers(rootEl, budgetState) {
     if (!rootEl || rootEl.nodeType !== 1) return;
-    if (isSkippableElement(rootEl)) return;
+    const skipCache = new WeakMap();
+    if (hasSkippableSelfOrAncestor(rootEl, skipCache)) return;
 
     const candidates = [];
     if (rootEl.matches && rootEl.matches(CONTAINER_SELECTOR)) {
@@ -245,7 +295,7 @@
     for (let i = candidates.length - 1; i >= 0; i--) {
       const el = candidates[i];
       if (claimed.has(el)) continue;
-      if (isSkippableElement(el)) continue;
+      if (hasSkippableSelfOrAncestor(el, skipCache)) continue;
 
       const existingBadge = getDirectContainerBadge(el);
 
@@ -262,7 +312,7 @@
       if (!extracted) {
         // 若此前挂过徽章但价格被动态删空/改成非价格，及时清理旧徽章
         if (existingBadge) {
-          existingBadge.remove();
+          removeExtensionNode(existingBadge);
           delete el.dataset.fxRaw;
           budgetState.activeCount = Math.max(0, budgetState.activeCount - 1);
         }
@@ -275,7 +325,7 @@
       // 目标币种相同则移除已有徽章并跳过（不占配额）
       if (info.code === targetCurrency) {
         if (existingBadge) {
-          existingBadge.remove();
+          removeExtensionNode(existingBadge);
           budgetState.activeCount = Math.max(0, budgetState.activeCount - 1);
         }
         el.dataset.fxRaw = fingerprint;
@@ -336,7 +386,7 @@
       if (nextSib && nextSib.nodeType === 1 && nextSib.classList && nextSib.classList.contains('fx-badge')) {
         if (nextSib.dataset.fxAnchorText === node.nodeValue) continue;
         // 文本已改变，移除旧微标以便重新解析
-        nextSib.remove();
+        removeExtensionNode(nextSib);
         budgetState.activeCount = Math.max(0, budgetState.activeCount - 1);
       }
       textNodes.push(node);
@@ -348,7 +398,7 @@
       if (!tn.parentNode) continue;
 
       const text = tn.nodeValue;
-      const contextStr = tn.parentElement ? (tn.parentElement.textContent || '').slice(0, 120) : text;
+      const contextStr = tn.parentElement ? FXP.extractCleanText(tn.parentElement, 120) : text;
       const matches = FXP.findPriceMatches(text, contextStr, pageEnv).filter((m) => m.code !== targetCurrency);
       if (matches.length === 0) continue;
 
@@ -378,13 +428,17 @@
     }
   }
 
-  function scanSubtree(rootEl) {
+  function scanSubtree(rootEl, skipProfileRefresh) {
     if (!autoEnabled || !rootEl) return;
     if (rootEl.nodeType === 3) {
       rootEl = rootEl.parentElement;
     }
     if (!rootEl || rootEl.nodeType !== 1 || !document.contains(rootEl)) return;
     if (isInsideExtensionUI(rootEl)) return;
+
+    if (!skipProfileRefresh) {
+      refreshPageYenProfile(rootEl);
+    }
 
     const budgetState = { activeCount: getActiveBadgeCount() };
     // 先扫结构化复合容器（解决 Amazon .a-price / <sup> 小数 / SKU 容器），再补扫段落自由文本
@@ -398,7 +452,7 @@
     clearDeferredQueue();
     const badges = document.querySelectorAll('.fx-badge');
     for (let i = 0; i < badges.length; i++) {
-      badges[i].remove();
+      removeExtensionNode(badges[i]);
     }
     const hosts = document.querySelectorAll('[data-fx-raw]');
     for (let i = 0; i < hosts.length; i++) {
@@ -414,7 +468,7 @@
       const code = badge.dataset.fxCode;
       if (!Number.isFinite(val) || !code) continue;
       if (code === targetCurrency) {
-        badge.remove();
+        removeExtensionNode(badge);
         continue;
       }
       populateBadgeContent(badge, {
@@ -426,12 +480,54 @@
     }
   }
 
-  // ---------- MutationObserver 增量子树尾触发防抖（DIAG-03） ----------
+  // ---------- MutationObserver 增量子树尾触发防抖与外部擦除自愈（DIAG-03 + v1.4.1） ----------
   const dirtyRoots = new Set();
   let dirtyTimer = null;
 
+  const EXTERNAL_REMOVE_WINDOW_MS = 4000;
+  const EXTERNAL_REMOVE_MAX_RETRIES = 4;
+  const externalRemoveHistory = new WeakMap();
+
+  function allowExternalRemovalRescan(hostEl) {
+    if (!hostEl || hostEl.nodeType !== 1) return false;
+    const now = Date.now();
+    let timestamps = externalRemoveHistory.get(hostEl);
+    if (!timestamps) {
+      timestamps = [];
+      externalRemoveHistory.set(hostEl, timestamps);
+    }
+    while (timestamps.length > 0 && now - timestamps[0] > EXTERNAL_REMOVE_WINDOW_MS) {
+      timestamps.shift();
+    }
+    if (timestamps.length >= EXTERNAL_REMOVE_MAX_RETRIES) {
+      return false;
+    }
+    timestamps.push(now);
+    return true;
+  }
+
+  function isExternalRemovedBadgeNode(node) {
+    if (!node || node.nodeType !== 1) return false;
+    if (node.classList && node.classList.contains('fx-badge')) {
+      return !(node.dataset && node.dataset.fxSelfRemoved === '1');
+    }
+    if (node.querySelector) {
+      return Boolean(node.querySelector('.fx-badge:not([data-fx-self-removed="1"])'));
+    }
+    return false;
+  }
+
+  function hasExternalRemovedBadge(mutation) {
+    if (!mutation || mutation.type !== 'childList' || !mutation.removedNodes) return false;
+    for (let i = 0; i < mutation.removedNodes.length; i++) {
+      if (isExternalRemovedBadgeNode(mutation.removedNodes[i])) return true;
+    }
+    return false;
+  }
+
   function isMutationPurelyExtensionUI(mutation) {
     if (isInsideExtensionUI(mutation.target)) return true;
+    if (mutation.type === 'attributes') return false;
     if (mutation.type === 'childList') {
       const added = mutation.addedNodes;
       const removed = mutation.removedNodes;
@@ -442,7 +538,10 @@
       }
       if (allOurs) {
         for (let i = 0; i < removed.length; i++) {
-          if (!isInsideExtensionUI(removed[i])) { allOurs = false; break; }
+          const rn = removed[i];
+          if (!isInsideExtensionUI(rn)) { allOurs = false; break; }
+          // 若被移除的是扩展微标但未打 fxSelfRemoved 标记，说明被宿主框架（idom/React/Vue）外部擦除，不可吞掉
+          if (isExternalRemovedBadgeNode(rn)) { allOurs = false; break; }
         }
       }
       if (allOurs) return true;
@@ -459,14 +558,21 @@
 
     const roots = Array.from(dirtyRoots).filter((el) => el && document.contains(el));
     dirtyRoots.clear();
+    if (roots.length === 0) return;
 
     // 去重：若某节点已被其他脏祖先包含则跳过重复扫描
     const minimalRoots = roots.filter((el) => {
       return !roots.some((other) => other !== el && other.contains(el));
     });
 
+    const { prevHint, nextHint } = refreshPageYenProfile(minimalRoots[0]);
+    if (prevHint !== nextHint && nextHint && document.body) {
+      scanSubtree(document.body, true);
+      return;
+    }
+
     for (let i = 0; i < minimalRoots.length; i++) {
-      scanSubtree(minimalRoots[i]);
+      scanSubtree(minimalRoots[i], true);
     }
   }
 
@@ -479,31 +585,50 @@
     dirtyRoots.add(trackedHost || el);
 
     if (dirtyTimer !== null) clearTimeout(dirtyTimer);
-    dirtyTimer = setTimeout(flushDirtyScans, 180);
+    dirtyTimer = setTimeout(flushDirtyScans, 150);
   }
 
   const observer = new MutationObserver((mutations) => {
     if (!autoEnabled) return;
+    const externalRemovalBatch = new Set();
     for (let i = 0; i < mutations.length; i++) {
       const m = mutations[i];
       if (isMutationPurelyExtensionUI(m)) continue;
 
       if (m.type === 'characterData') {
         scheduleDirtyScan(m.target);
+      } else if (m.type === 'attributes') {
+        if (m.target && m.target.nodeType === 1 && !isSkippableElement(m.target)) {
+          scheduleDirtyScan(m.target);
+        }
       } else if (m.type === 'childList') {
+        let hasHostAdded = false;
+        let hasElementAdded = false;
         if (m.addedNodes && m.addedNodes.length > 0) {
-          let hasElementAdded = false;
           for (let j = 0; j < m.addedNodes.length; j++) {
             const added = m.addedNodes[j];
             if (isInsideExtensionUI(added)) continue;
+            hasHostAdded = true;
             if (added.nodeType === 1) {
               scheduleDirtyScan(added);
               hasElementAdded = true;
             }
           }
-          if (!hasElementAdded) scheduleDirtyScan(m.target);
-        } else {
-          scheduleDirtyScan(m.target);
+          if (hasHostAdded && !hasElementAdded) scheduleDirtyScan(m.target);
+        }
+
+        if (!hasHostAdded) {
+          if (hasExternalRemovedBadge(m)) {
+            const targetEl = m.target && m.target.nodeType === 1 ? m.target : (m.target && m.target.parentElement);
+            if (targetEl && !externalRemovalBatch.has(targetEl)) {
+              externalRemovalBatch.add(targetEl);
+              if (allowExternalRemovalRescan(targetEl)) {
+                scheduleDirtyScan(targetEl);
+              }
+            }
+          } else {
+            scheduleDirtyScan(m.target);
+          }
         }
       }
     }
@@ -512,7 +637,13 @@
   function startObserver() {
     if (!document.body) return;
     observer.disconnect();
-    observer.observe(document.body, { childList: true, subtree: true, characterData: true });
+    observer.observe(document.body, {
+      childList: true,
+      subtree: true,
+      characterData: true,
+      attributes: true,
+      attributeFilter: ['class', 'style', 'hidden', 'aria-hidden']
+    });
   }
 
   function stopObserver() {
@@ -527,7 +658,7 @@
   // ---------- 划选即时卡片（明皮强隔离 + 零 innerHTML + 实时同步） ----------
   function hideSelUI() {
     if (selCard) {
-      selCard.remove();
+      removeExtensionNode(selCard);
       selCard = null;
     }
     activeCardUpdater = null;
@@ -559,7 +690,7 @@
     try {
       const container = sel.getRangeAt(0).commonAncestorContainer;
       const parentEl = container.nodeType === 3 ? container.parentElement : container;
-      if (parentEl) contextStr = (parentEl.textContent || '').slice(0, 120);
+      if (parentEl) contextStr = FXP.extractCleanText(parentEl, 120);
     } catch (e) {}
 
     let info = FXP.parseSinglePrice(text, contextStr, pageEnv);

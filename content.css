@@ -1,4 +1,4 @@
-/* fx-converter-extension v1.4.0 — 跟随系统深/浅色双主题强隔离样式契约（UX §1.5） */
+/* fx-converter-extension v1.4.1 — 跟随系统深/浅色双主题强隔离样式契约（UX §1.5 + 大字号/划线隔离） */
 
 .fx-flag {
   display: inline-flex !important;
@@ -35,27 +35,36 @@
   align-items: center !important;
   gap: 2px !important;
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif !important;
-  font-size: 0.8em !important;
+  font-size: clamp(11px, 0.78em, 13.5px) !important;
   font-weight: 600 !important;
+  font-style: normal !important;
   line-height: 1.35 !important;
   letter-spacing: normal !important;
   text-transform: none !important;
   text-shadow: none !important;
   text-decoration: none !important;
+  text-decoration-line: none !important;
   color: #0F766E !important;
   background: #F0FDFA !important;
   border: 1px solid #99F6E4 !important;
   border-radius: 5px !important;
   padding: 0 5px !important;
   margin-left: 4px !important;
-  vertical-align: baseline !important;
+  vertical-align: middle !important;
   white-space: nowrap !important;
+  flex-shrink: 0 !important;
   user-select: none !important;
   cursor: pointer !important;
   font-variant-numeric: tabular-nums !important;
   font-feature-settings: "tnum" 1 !important;
   box-sizing: border-box !important;
   transition: background-color 120ms ease, border-color 120ms ease !important;
+}
+
+.fx-badge * {
+  text-decoration: none !important;
+  text-decoration-line: none !important;
+  font-style: normal !important;
 }
 
 .fx-badge:hover {
