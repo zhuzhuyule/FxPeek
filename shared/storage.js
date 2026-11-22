@@ -9,14 +9,30 @@
     PAGE_AUTO: 'fx-page-auto',
     TARGET: 'fx-target-currency',
     RECENT: 'fx-recent-history',
-    CUSTOM_AMOUNTS: 'fx-custom-amounts'
+    CUSTOM_AMOUNTS: 'fx-custom-amounts',
+    // v1.5.0 新增存储键
+    QUICK_ROWS: 'fx-quick-rows',
+    POPULAR_ORDER: 'fx-popular-order',
+    HISTORY_CACHE: 'fx-history-cache',
+    PIN_SNAPSHOTS: 'fx-pin-snapshots'
   };
 
   const MAX_AMOUNT = 99999999999; // 11 位整数上限（防 GBP->VND 溢出及科学计数法）
   const MAX_RECENT = 6;
+  const MAX_PINNED = 6;
+  const MAX_UNPINNED = 6;
   const MAX_CUSTOM_AMOUNTS = 12;
   const MAX_CUSTOM_AMOUNT_VALUE = 999999999; // 9 位整数上限
   const MIN_CUSTOM_AMOUNT_VALUE = 0.01;
+  const MIN_QUICK_ROWS = 1;
+  const MAX_QUICK_ROWS = 6;
+  const DEFAULT_QUICK_ROWS = 2;
+  const MAX_HISTORY_CACHE_PAIRS = 20;
+  const MAX_HISTORY_STALE_DAYS = 14;
+  const MAX_PIN_SNAPSHOT_PAIRS = 24;
+  const MAX_PIN_SNAPSHOT_DAYS = 30;
+  const VALID_PIN_RATE_SOURCES = new Set(['live', 'cache', 'fallback']);
+  const DAY_KEY_RE = /^\d{4}-\d{2}-\d{2}$/;
 
   function pad2(n) {
     return String(n).padStart(2, '0');
@@ -34,12 +50,50 @@
     return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
   }
 
+  function isValidDayKey(dayKey) {
+    if (typeof dayKey !== 'string' || !DAY_KEY_RE.test(dayKey)) return false;
+    const parts = dayKey.split('-');
+    const y = Number(parts[0]);
+    const m = Number(parts[1]);
+    const d = Number(parts[2]);
+    const dt = new Date(y, m - 1, d);
+    return dt.getFullYear() === y && dt.getMonth() === m - 1 && dt.getDate() === d;
+  }
+
+  function parseLocalDayKey(dayKey) {
+    if (!isValidDayKey(dayKey)) return null;
+    const parts = dayKey.split('-');
+    return new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]));
+  }
+
+  function shiftLocalDayKey(dayKey, deltaDays) {
+    const base = parseLocalDayKey(dayKey) || new Date();
+    const shifted = new Date(base.getFullYear(), base.getMonth(), base.getDate() + (Number(deltaDays) || 0));
+    return getLocalDayKey(shifted);
+  }
+
+  function diffLocalDays(fromDayKey, toDayKey) {
+    const d1 = parseLocalDayKey(fromDayKey);
+    const d2 = parseLocalDayKey(toDayKey);
+    if (!d1 || !d2) return 0;
+    const utc1 = Date.UTC(d1.getFullYear(), d1.getMonth(), d1.getDate());
+    const utc2 = Date.UTC(d2.getFullYear(), d2.getMonth(), d2.getDate());
+    return Math.round((utc2 - utc1) / 86400000);
+  }
+
   function formatLocalDateTime(ts, withSeconds) {
     if (!ts) return '—';
     const d = new Date(ts);
     if (Number.isNaN(d.getTime())) return '—';
     const base = `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
     return withSeconds ? `${base}:${pad2(d.getSeconds())}` : base;
+  }
+
+  function formatMonthDayTime(ts) {
+    if (!ts) return '—';
+    const d = new Date(ts);
+    if (Number.isNaN(d.getTime())) return '—';
+    return `${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
   }
 
   /**
@@ -106,18 +160,53 @@
   }
 
   /**
+   * 1~6 行快捷网格配置自愈解析
+   */
+  function resolveQuickRows(raw) {
+    const n = Number(raw);
+    if (!Number.isInteger(n) || n < MIN_QUICK_ROWS || n > MAX_QUICK_ROWS) {
+      return DEFAULT_QUICK_ROWS;
+    }
+    return n;
+  }
+
+  /**
+   * 35 币种优先序自愈解析
+   */
+  function resolvePopularOrder(raw) {
+    if (FXCurrencies && typeof FXCurrencies.sanitizePopularOrder === 'function') {
+      return FXCurrencies.sanitizePopularOrder(raw);
+    }
+    return Array.isArray(raw) ? raw.slice() : [];
+  }
+
+  /**
    * 金额归一化字符串（用于 LRU 去重键）
    */
   function normalizeAmount(val) {
     const n = Number(val);
     if (!Number.isFinite(n) || n <= 0) return '';
-    // 最多保留 4 位小数并去除尾部 0，不用科学计数法
     const fixed = n.toFixed(4);
     return fixed.replace(/\.?0+$/, '');
   }
 
   function makeRecentKey(from, to, amount) {
     return `${from}->${to}:${normalizeAmount(amount)}`;
+  }
+
+  function makePairKey(from, to) {
+    return `${from}->${to}`;
+  }
+
+  function isValidPairKey(pairKey) {
+    if (typeof pairKey !== 'string') return false;
+    const parts = pairKey.split('->');
+    if (parts.length !== 2) return false;
+    const from = parts[0];
+    const to = parts[1];
+    if (!from || !to || from === to) return false;
+    if (!FXCurrencies) return true;
+    return FXCurrencies.isValidCurrency(from) && FXCurrencies.isValidCurrency(to);
   }
 
   function isValidRecentRecord(item) {
@@ -131,31 +220,92 @@
     return true;
   }
 
-  function sanitizeRecentHistory(raw) {
-    if (!Array.isArray(raw)) return [];
-    const seen = new Set();
-    const out = [];
-    const sorted = raw.slice().sort((a, b) => (Number(b && b.updatedAt) || 0) - (Number(a && a.updatedAt) || 0));
-    for (let i = 0; i < sorted.length; i++) {
-      const item = sorted[i];
-      if (!isValidRecentRecord(item)) continue;
-      const key = makeRecentKey(item.from, item.to, item.amount);
-      if (seen.has(key)) continue;
-      seen.add(key);
-      out.push({
-        key,
-        amount: Number(normalizeAmount(item.amount)),
-        from: item.from,
-        to: item.to,
-        updatedAt: Number(item.updatedAt) || Date.now()
-      });
-      if (out.length >= MAX_RECENT) break;
+  function normalizeRecentRecord(item) {
+    const amount = Number(normalizeAmount(item.amount));
+    const key = makeRecentKey(item.from, item.to, amount);
+    const updatedAt = Number.isFinite(Number(item.updatedAt)) && Number(item.updatedAt) > 0
+      ? Number(item.updatedAt)
+      : Date.now();
+
+    let pinned = item.pinned === true;
+    let pinnedAt = null;
+    let pinnedRate = null;
+    let pinnedConverted = null;
+    let pinnedDay = null;
+    let pinnedRateSource = null;
+
+    if (pinned) {
+      const rateNum = Number(item.pinnedRate);
+      const atNum = Number(item.pinnedAt);
+      // 脏数据自愈：pinnedRate 非有限正数或缺失 pinnedAt 时降级为未固定
+      if (Number.isFinite(rateNum) && rateNum > 0 && Number.isFinite(atNum) && atNum > 0) {
+        pinnedAt = atNum;
+        pinnedRate = rateNum;
+        const convNum = Number(item.pinnedConverted);
+        pinnedConverted = Number.isFinite(convNum) && convNum >= 0 ? convNum : amount * rateNum;
+        pinnedDay = isValidDayKey(item.pinnedDay) ? item.pinnedDay : getLocalDayKey(atNum);
+        pinnedRateSource = VALID_PIN_RATE_SOURCES.has(item.pinnedRateSource) ? item.pinnedRateSource : 'cache';
+      } else {
+        pinned = false;
+      }
     }
-    return out;
+
+    return {
+      key,
+      amount,
+      from: item.from,
+      to: item.to,
+      updatedAt,
+      pinned,
+      pinnedAt,
+      pinnedRate,
+      pinnedConverted,
+      pinnedDay,
+      pinnedRateSource
+    };
   }
 
   /**
-   * 写入/置顶最近使用记录（上限 6 条 LRU，不存过时折算值）
+   * 原地兼容升级 v1.4.x -> RecentRecordV15[]
+   * 独立配额：最多 6 Pin（pinnedAt 倒序）+ 最多 6 普通 LRU（updatedAt 倒序）
+   */
+  function sanitizeRecentHistory(raw) {
+    if (!Array.isArray(raw)) return [];
+    const byKey = new Map();
+
+    for (let i = 0; i < raw.length; i++) {
+      const item = raw[i];
+      if (!isValidRecentRecord(item)) continue;
+      const rec = normalizeRecentRecord(item);
+      const existing = byKey.get(rec.key);
+      if (!existing) {
+        byKey.set(rec.key, rec);
+      } else if (rec.pinned && !existing.pinned) {
+        byKey.set(rec.key, rec);
+      } else if (rec.pinned === existing.pinned) {
+        const recScore = rec.pinned ? (rec.pinnedAt || rec.updatedAt) : rec.updatedAt;
+        const exScore = existing.pinned ? (existing.pinnedAt || existing.updatedAt) : existing.updatedAt;
+        if (recScore > exScore) {
+          byKey.set(rec.key, rec);
+        }
+      }
+    }
+
+    const pinnedList = [];
+    const unpinnedList = [];
+    byKey.forEach((rec) => {
+      if (rec.pinned) pinnedList.push(rec);
+      else unpinnedList.push(rec);
+    });
+
+    pinnedList.sort((a, b) => ((b.pinnedAt || 0) - (a.pinnedAt || 0)) || (b.updatedAt - a.updatedAt));
+    unpinnedList.sort((a, b) => b.updatedAt - a.updatedAt);
+
+    return pinnedList.slice(0, MAX_PINNED).concat(unpinnedList.slice(0, MAX_UNPINNED));
+  }
+
+  /**
+   * 写入/置顶最近使用记录（v1.5.0 E9 铁律：命中已 Pin 同 key 时严禁新建行、严禁覆写 pinned*，仅更新 updatedAt）
    */
   function upsertRecentHistory(list, entry) {
     const clean = sanitizeRecentHistory(list);
@@ -163,17 +313,138 @@
 
     const amount = Number(normalizeAmount(entry.amount));
     const key = makeRecentKey(entry.from, entry.to, amount);
-    const updatedAt = Number(entry.updatedAt) || Date.now();
+    const updatedAt = Number.isFinite(Number(entry.updatedAt)) && Number(entry.updatedAt) > 0
+      ? Number(entry.updatedAt)
+      : Date.now();
 
-    const filtered = clean.filter((item) => item.key !== key);
-    filtered.unshift({
+    const existingPinned = clean.find((item) => item.key === key && item.pinned);
+    if (existingPinned) {
+      const next = clean.map((item) => (
+        item.key === key
+          ? Object.assign({}, item, { updatedAt })
+          : item
+      ));
+      return sanitizeRecentHistory(next);
+    }
+
+    const pinnedList = clean.filter((item) => item.pinned);
+    const unpinnedList = clean.filter((item) => !item.pinned && item.key !== key);
+    unpinnedList.unshift({
       key,
       amount,
       from: entry.from,
       to: entry.to,
-      updatedAt
+      updatedAt,
+      pinned: false,
+      pinnedAt: null,
+      pinnedRate: null,
+      pinnedConverted: null,
+      pinnedDay: null,
+      pinnedRateSource: null
     });
-    return filtered.slice(0, MAX_RECENT);
+
+    return pinnedList.slice(0, MAX_PINNED).concat(unpinnedList.slice(0, MAX_UNPINNED));
+  }
+
+  /**
+   * 固定一条最近转化记录（独立配额 MAX_PINNED = 6）
+   */
+  function pinRecentHistory(list, key, snapshot) {
+    const clean = sanitizeRecentHistory(list);
+    const target = clean.find((item) => item.key === key);
+    if (!target) {
+      return { ok: false, reason: 'not_found', list: clean };
+    }
+    if (target.pinned) {
+      return { ok: true, list: clean, item: target, alreadyPinned: true };
+    }
+
+    const pinnedCount = clean.reduce((acc, item) => acc + (item.pinned ? 1 : 0), 0);
+    if (pinnedCount >= MAX_PINNED) {
+      return {
+        ok: false,
+        reason: 'limit',
+        list: clean,
+        message: `最多固定 ${MAX_PINNED} 条记录，请先取消一条已固定记录`
+      };
+    }
+
+    const snap = snapshot && typeof snapshot === 'object' ? snapshot : {};
+    const pinnedRate = Number(snap.pinnedRate);
+    if (!Number.isFinite(pinnedRate) || pinnedRate <= 0) {
+      return { ok: false, reason: 'invalid_rate', list: clean, message: '当前汇率异常，暂时无法固定' };
+    }
+
+    const pinnedAt = Number.isFinite(Number(snap.pinnedAt)) && Number(snap.pinnedAt) > 0
+      ? Number(snap.pinnedAt)
+      : Date.now();
+    const pinnedDay = isValidDayKey(snap.pinnedDay) ? snap.pinnedDay : getLocalDayKey(pinnedAt);
+    const pinnedConverted = Number.isFinite(Number(snap.pinnedConverted))
+      ? Number(snap.pinnedConverted)
+      : target.amount * pinnedRate;
+    const pinnedRateSource = VALID_PIN_RATE_SOURCES.has(snap.pinnedRateSource) ? snap.pinnedRateSource : 'cache';
+
+    const updatedItem = Object.assign({}, target, {
+      pinned: true,
+      pinnedAt,
+      pinnedRate,
+      pinnedConverted,
+      pinnedDay,
+      pinnedRateSource
+    });
+
+    const next = clean.map((item) => (item.key === key ? updatedItem : item));
+    return { ok: true, list: sanitizeRecentHistory(next), item: updatedItem };
+  }
+
+  /**
+   * 取消固定：清空 pinned* 字段并移至普通 LRU 首位（超 6 淘汰最旧普通项）
+   */
+  function unpinRecentHistory(list, key, nowTs) {
+    const clean = sanitizeRecentHistory(list);
+    const target = clean.find((item) => item.key === key);
+    if (!target) {
+      return { ok: false, reason: 'not_found', list: clean };
+    }
+    if (!target.pinned) {
+      return { ok: true, list: clean };
+    }
+
+    const updatedAt = Number.isFinite(Number(nowTs)) && Number(nowTs) > 0 ? Number(nowTs) : Date.now();
+    const pinnedList = clean.filter((item) => item.pinned && item.key !== key);
+    const unpinnedList = clean.filter((item) => !item.pinned && item.key !== key);
+    unpinnedList.unshift({
+      key: target.key,
+      amount: target.amount,
+      from: target.from,
+      to: target.to,
+      updatedAt,
+      pinned: false,
+      pinnedAt: null,
+      pinnedRate: null,
+      pinnedConverted: null,
+      pinnedDay: null,
+      pinnedRateSource: null
+    });
+
+    return {
+      ok: true,
+      list: pinnedList.slice(0, MAX_PINNED).concat(unpinnedList.slice(0, MAX_UNPINNED))
+    };
+  }
+
+  /**
+   * E10 清空保护：仅删除未固定记录，完整保留所有已 Pin 项
+   */
+  function clearUnpinnedRecentHistory(list) {
+    const clean = sanitizeRecentHistory(list);
+    const kept = [];
+    const removed = [];
+    for (let i = 0; i < clean.length; i++) {
+      if (clean[i].pinned) kept.push(clean[i]);
+      else removed.push(clean[i]);
+    }
+    return { list: kept, removed };
   }
 
   function removeRecentHistory(list, key) {
@@ -181,7 +452,135 @@
   }
 
   /**
-   * 常用价解析：undefined 走默认 8 项；[] 严格保持空数组不重置（UX §5.3）
+   * 清洗 fx-pin-snapshots（<=24 对 × 30 自然日升序）
+   */
+  function sanitizePointsArray(rawPoints, maxDays) {
+    if (!Array.isArray(rawPoints)) return [];
+    const byDay = new Map();
+    for (let i = 0; i < rawPoints.length; i++) {
+      const p = rawPoints[i];
+      if (!p || typeof p !== 'object') continue;
+      if (!isValidDayKey(p.day)) continue;
+      const r = Number(p.rate);
+      if (!Number.isFinite(r) || r <= 0) continue;
+      byDay.set(p.day, r);
+    }
+    const sortedDays = Array.from(byDay.keys()).sort();
+    const trimmed = maxDays && sortedDays.length > maxDays
+      ? sortedDays.slice(sortedDays.length - maxDays)
+      : sortedDays;
+    return trimmed.map((day) => ({ day, rate: byDay.get(day) }));
+  }
+
+  function sanitizePinSnapshots(raw) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+    const out = {};
+    const keys = Object.keys(raw);
+    for (let i = 0; i < keys.length; i++) {
+      const pairKey = keys[i];
+      if (!isValidPairKey(pairKey)) continue;
+      const entry = raw[pairKey];
+      if (!entry || typeof entry !== 'object') continue;
+      const points = sanitizePointsArray(entry.points, MAX_PIN_SNAPSHOT_DAYS);
+      if (points.length === 0) continue;
+      out[pairKey] = {
+        updatedAt: Number.isFinite(Number(entry.updatedAt)) ? Number(entry.updatedAt) : Date.now(),
+        points
+      };
+    }
+    return out;
+  }
+
+  function upsertPinSnapshotPoint(rawSnapshots, pairKey, dayKey, rate, activePinnedPairSet) {
+    const snapshots = sanitizePinSnapshots(rawSnapshots);
+    if (!isValidPairKey(pairKey) || !isValidDayKey(dayKey)) return snapshots;
+    const rateNum = Number(rate);
+    if (!Number.isFinite(rateNum) || rateNum <= 0) return snapshots;
+
+    const existing = snapshots[pairKey];
+    const nextPoints = existing ? existing.points.slice() : [];
+    nextPoints.push({ day: dayKey, rate: rateNum });
+    snapshots[pairKey] = {
+      updatedAt: Date.now(),
+      points: sanitizePointsArray(nextPoints, MAX_PIN_SNAPSHOT_DAYS)
+    };
+
+    const allKeys = Object.keys(snapshots);
+    if (allKeys.length > MAX_PIN_SNAPSHOT_PAIRS) {
+      const activeSet = activePinnedPairSet instanceof Set ? activePinnedPairSet : new Set();
+      // 优先淘汰无活跃 Pin 引用的最旧对
+      const candidates = allKeys.slice().sort((a, b) => {
+        const aActive = activeSet.has(a) ? 1 : 0;
+        const bActive = activeSet.has(b) ? 1 : 0;
+        if (aActive !== bActive) return aActive - bActive;
+        return (snapshots[a].updatedAt || 0) - (snapshots[b].updatedAt || 0);
+      });
+      const removeCount = allKeys.length - MAX_PIN_SNAPSHOT_PAIRS;
+      for (let i = 0; i < removeCount; i++) {
+        if (candidates[i] !== pairKey) {
+          delete snapshots[candidates[i]];
+        }
+      }
+    }
+
+    return snapshots;
+  }
+
+  /**
+   * 清洗 fx-history-cache（<=20 对 LRU）
+   */
+  function sanitizeHistoryCache(raw) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+    const out = {};
+    const keys = Object.keys(raw);
+    for (let i = 0; i < keys.length; i++) {
+      const pairKey = keys[i];
+      if (!isValidPairKey(pairKey)) continue;
+      const entry = raw[pairKey];
+      if (!entry || typeof entry !== 'object') continue;
+      if (!isValidDayKey(entry.fetchedDay)) continue;
+      const points = sanitizePointsArray(entry.points, 35);
+      if (points.length === 0) continue;
+      out[pairKey] = {
+        fetchedDay: entry.fetchedDay,
+        fetchedAt: Number.isFinite(Number(entry.fetchedAt)) ? Number(entry.fetchedAt) : Date.now(),
+        lastAccessedAt: Number.isFinite(Number(entry.lastAccessedAt)) ? Number(entry.lastAccessedAt) : Date.now(),
+        points
+      };
+    }
+    return out;
+  }
+
+  function putHistoryCacheEntry(rawCache, pairKey, entry) {
+    const cache = sanitizeHistoryCache(rawCache);
+    if (!isValidPairKey(pairKey) || !entry || !isValidDayKey(entry.fetchedDay)) return cache;
+    const points = sanitizePointsArray(entry.points, 35);
+    if (points.length === 0) return cache;
+
+    const now = Date.now();
+    cache[pairKey] = {
+      fetchedDay: entry.fetchedDay,
+      fetchedAt: Number.isFinite(Number(entry.fetchedAt)) ? Number(entry.fetchedAt) : now,
+      lastAccessedAt: Number.isFinite(Number(entry.lastAccessedAt)) ? Number(entry.lastAccessedAt) : now,
+      points
+    };
+
+    const allKeys = Object.keys(cache);
+    if (allKeys.length > MAX_HISTORY_CACHE_PAIRS) {
+      allKeys.sort((a, b) => (cache[a].lastAccessedAt || 0) - (cache[b].lastAccessedAt || 0));
+      const excess = allKeys.length - MAX_HISTORY_CACHE_PAIRS;
+      for (let i = 0; i < excess; i++) {
+        if (allKeys[i] !== pairKey) {
+          delete cache[allKeys[i]];
+        }
+      }
+    }
+
+    return cache;
+  }
+
+  /**
+   * 常用价解析：undefined 走默认 8 项；[] 严格保持空数组不重置
    */
   function resolveCustomAmounts(storedVal) {
     const defaults = FXCurrencies ? FXCurrencies.DEFAULT_COMMON_AMOUNTS.slice() : [5, 10, 20, 50, 100, 200, 500, 1000];
@@ -210,8 +609,7 @@
   }
 
   /**
-   * 新增常用价校验（严格对齐 UX §5.3 & AC-FN-05）
-   * 拦截：0 / 负数 / 非数字 / >2 位小数 / >9 位整数 / 重复 / 超 12 个上限
+   * 新增常用价校验
    */
   function validateAndAddCustomAmount(list, rawInput) {
     const current = Array.isArray(list) ? list.slice() : [];
@@ -222,7 +620,6 @@
     if (!cleaned) {
       return { ok: false, reason: 'empty', message: '请输入有效金额' };
     }
-    // 严格拒绝负号、科学计数法、超过 2 位小数
     if (!/^\d+(?:\.\d+)?$/.test(cleaned)) {
       return { ok: false, reason: 'invalid', message: '仅支持正数金额' };
     }
@@ -288,7 +685,6 @@
    */
   function sanitizeMainAmountInput(rawStr) {
     let s = String(rawStr == null ? '' : rawStr);
-    // 剥离千分位与空格、禁止负号加号与科学计数字符
     s = s.replace(/[\s,]/g, '').replace(/[^0-9.]/g, '');
     if (!s) return { text: '', value: null, clamped: false };
 
@@ -299,12 +695,11 @@
       s = `${before || '0'}.${after}`;
     }
 
-    // 规范前导零（如 0012 -> 12，保留 0.xx 和单独 0）
     if (s.indexOf('.') === -1) {
       s = s.replace(/^0+(?=\d)/, '');
     } else {
-      const [intP, decP] = s.split('.');
-      s = `${intP.replace(/^0+(?=\d)/, '') || '0'}.${decP}`;
+      const parts = s.split('.');
+      s = `${parts[0].replace(/^0+(?=\d)/, '') || '0'}.${parts[1]}`;
     }
 
     const intPart = s.split('.')[0];
@@ -327,7 +722,6 @@
     const text = String(rawText == null ? '' : rawText).trim();
     if (!text) return { ok: false, reason: 'empty' };
 
-    // 检测裸 ¥（非 CN¥ / JP¥ / 人民币 / 日元 / 円）
     const normalized = text.replace(/￥/g, '¥').replace(/＄/g, '$');
     const hasExplicitCnyJpy = /(?:CN\s*¥|JP\s*¥|CNY|JPY|RMB|人民币|日元|日币|円)/i.test(normalized);
     const hasBareYen = normalized.includes('¥') && !hasExplicitCnyJpy;
@@ -347,7 +741,6 @@
       }
     }
 
-    // 尝试裸数字解析（支持欧式与千分位）
     if (parserApi && typeof parserApi.parseLocalizedNumber === 'function') {
       const cleanedNum = normalized.replace(/[¥$€£]/g, '').trim();
       if (/^\d[\d.,\s\u00A0\u202F]*$/.test(cleanedNum)) {
@@ -365,7 +758,6 @@
       }
     }
 
-    // 简单兜底纯数字
     const plain = normalized.replace(/[\s,]/g, '');
     if (/^\d+(?:\.\d{1,4})?$/.test(plain)) {
       const val = Math.min(Number(plain), MAX_AMOUNT);
@@ -411,35 +803,129 @@
     return { ok: false, error: new Error('storage unavailable') };
   }
 
+  async function safeStorageRemove(keys) {
+    try {
+      if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
+        await chrome.storage.local.remove(keys);
+        return { ok: true };
+      }
+    } catch (e) {
+      return { ok: false, error: e };
+    }
+    return { ok: false };
+  }
+
   /**
-   * 历史记录写入（E6：超配额时截断至 3 条重试 1 次）
+   * E6 分级写超配额释放保护：
+   * ① 清 fx-history-cache -> ② 裁剪无活跃 Pin 引用的 fx-pin-snapshots -> ③ 裁剪未固定普通 LRU
+   * 严禁丢失已 Pin 记录与 fx-cache
+   */
+  async function safeStorageSetWithQuotaGuard(payload, opts) {
+    const first = await safeStorageSet(payload);
+    if (first.ok) return { ok: true, reclaimedStep: 0 };
+
+    // 1. 释放 fx-history-cache（除非本次正是写它，写它时仅保留新条目）
+    if (!Object.prototype.hasOwnProperty.call(payload, KEYS.HISTORY_CACHE)) {
+      await safeStorageRemove([KEYS.HISTORY_CACHE]);
+      const retry1 = await safeStorageSet(payload);
+      if (retry1.ok) return { ok: true, reclaimedStep: 1 };
+    }
+
+    // 2. 裁剪非活跃 fx-pin-snapshots
+    try {
+      const snapStored = await safeStorageGet([KEYS.RECENT, KEYS.PIN_SNAPSHOTS]);
+      const recentList = sanitizeRecentHistory(snapStored[KEYS.RECENT]);
+      const activePairs = (opts && opts.activePinnedPairs instanceof Set)
+        ? opts.activePinnedPairs
+        : new Set(recentList.filter((r) => r.pinned).map((r) => makePairKey(r.from, r.to)));
+      const snaps = sanitizePinSnapshots(snapStored[KEYS.PIN_SNAPSHOTS]);
+      const trimmedSnaps = {};
+      Object.keys(snaps).forEach((k) => {
+        if (activePairs.has(k)) trimmedSnaps[k] = snaps[k];
+      });
+      await safeStorageSet({ [KEYS.PIN_SNAPSHOTS]: trimmedSnaps });
+      const retry2 = await safeStorageSet(payload);
+      if (retry2.ok) return { ok: true, reclaimedStep: 2 };
+    } catch (e) {
+      // ignore
+    }
+
+    // 3. 裁剪未固定普通 LRU（保留全部已 Pin 记录与 fx-cache）
+    try {
+      const recStored = await safeStorageGet([KEYS.RECENT]);
+      const recentList = sanitizeRecentHistory(recStored[KEYS.RECENT]);
+      const pinnedOnly = recentList.filter((r) => r.pinned);
+      if (!Object.prototype.hasOwnProperty.call(payload, KEYS.RECENT)) {
+        await safeStorageSet({ [KEYS.RECENT]: pinnedOnly });
+        const retry3 = await safeStorageSet(payload);
+        if (retry3.ok) return { ok: true, reclaimedStep: 3 };
+      }
+    } catch (e) {
+      // ignore
+    }
+
+    return { ok: false, error: first.error, reclaimedStep: 3 };
+  }
+
+  /**
+   * 历史记录写入（E6：分级释放后仍失败仅裁剪未固定项，绝不丢已 Pin 项）
    */
   async function safeSetRecentHistory(list) {
     const sanitized = sanitizeRecentHistory(list);
-    const res = await safeStorageSet({ [KEYS.RECENT]: sanitized });
+    const res = await safeStorageSetWithQuotaGuard({ [KEYS.RECENT]: sanitized });
     if (res.ok) return { ok: true, list: sanitized };
-    const truncated = sanitized.slice(0, 3);
-    const retry = await safeStorageSet({ [KEYS.RECENT]: truncated });
-    return { ok: retry.ok, list: truncated, truncated: true };
+
+    const pinnedOnly = sanitized.filter((item) => item.pinned);
+    const unpinnedTrimmed = sanitized.filter((item) => !item.pinned).slice(0, 2);
+    const fallbackList = pinnedOnly.concat(unpinnedTrimmed);
+    const retry = await safeStorageSet({ [KEYS.RECENT]: fallbackList });
+    if (retry.ok) return { ok: true, list: fallbackList, truncated: true };
+
+    const pinRetry = await safeStorageSet({ [KEYS.RECENT]: pinnedOnly });
+    return { ok: pinRetry.ok, list: pinnedOnly, truncated: true };
   }
 
   const api = {
     KEYS,
     MAX_AMOUNT,
     MAX_RECENT,
+    MAX_PINNED,
+    MAX_UNPINNED,
     MAX_CUSTOM_AMOUNTS,
     MAX_CUSTOM_AMOUNT_VALUE,
     MIN_CUSTOM_AMOUNT_VALUE,
+    MIN_QUICK_ROWS,
+    MAX_QUICK_ROWS,
+    DEFAULT_QUICK_ROWS,
+    MAX_HISTORY_CACHE_PAIRS,
+    MAX_HISTORY_STALE_DAYS,
+    MAX_PIN_SNAPSHOT_PAIRS,
+    MAX_PIN_SNAPSHOT_DAYS,
     getLocalDayKey,
+    isValidDayKey,
+    shiftLocalDayKey,
+    diffLocalDays,
     formatLocalDateTime,
+    formatMonthDayTime,
     isCacheUsable,
     isCacheValidForToday,
     mergeRatesWithFallback,
+    resolveQuickRows,
+    resolvePopularOrder,
     normalizeAmount,
     makeRecentKey,
+    makePairKey,
+    isValidPairKey,
     sanitizeRecentHistory,
     upsertRecentHistory,
+    pinRecentHistory,
+    unpinRecentHistory,
+    clearUnpinnedRecentHistory,
     removeRecentHistory,
+    sanitizePinSnapshots,
+    upsertPinSnapshotPoint,
+    sanitizeHistoryCache,
+    putHistoryCacheEntry,
     resolveCustomAmounts,
     validateAndAddCustomAmount,
     removeCustomAmount,
@@ -450,6 +936,8 @@
     parsePastedAmountAndCurrency,
     safeStorageGet,
     safeStorageSet,
+    safeStorageRemove,
+    safeStorageSetWithQuotaGuard,
     safeSetRecentHistory
   };
 

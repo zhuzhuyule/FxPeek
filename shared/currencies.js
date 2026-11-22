@@ -2,21 +2,18 @@
   'use strict';
 
   /**
-   * 35 种全球货币完整元数据（严格对齐 UX 规范 §4.2 与 DIAG-08/09/11）
-   * - symbol: 全端前置高亮徽章符号（CNY 强制 CN¥、JPY 强制 JP¥，绝不渲染裸 ¥）
-   * - symSize: 固定宽徽章阶梯字号档位（1/2/3/4 字符 -> 12/11/10/9.5px）
-   * - flag: Unicode 国旗 Emoji
-   * - regionCode: ISO 3166-1 alpha-2（用于 Windows 非 <select> 兜底微徽标）
-   * - decimals: JPY/KRW/CLP/VND 为 0，其余为 2
-   * - zh: 中文全称/别名（用于搜索与前/后置词表自动编译）
-   * - zhUnitPostfix: 仅允许后置的单字口语单位（严禁前置，走严格词法边界过滤）
+   * 35 种全球主流及高频外币统一元数据字典
+   * - symbol: 强制消歧符号（CNY -> CN¥, JPY -> JP¥, HKD -> HK$, TWD -> NT$, SGD -> S$, CAD -> CA$, AUD -> AU$, NZD -> NZ$, MXN -> MX$, CLP -> CLP$）
+   * - flag: Unicode 旗帜 Emoji；regionCode: Windows 无彩色旗帜兜底双字母区码
+   * - decimals: 常规展示小数位（JPY/KRW/CLP/VND 为 0，其余为 2）
+   * - zh: 中文识别关键词；zhUnitPostfix: 仅允许后置的中文单字单位（严禁前置防误报）
    */
   const ALL_CURRENCIES = [
-    { code: 'CNY', symbol: 'CN¥', symSize: '10px', flag: '🇨🇳', regionCode: 'CN', name: '人民币', decimals: 2, popular: true, zh: ['人民币', 'RMB'], zhUnitPostfix: ['元', '块'] },
-    { code: 'USD', symbol: '$', symSize: '12px', flag: '🇺🇸', regionCode: 'US', name: '美元', decimals: 2, popular: true, zh: ['美元', '美金'], zhUnitPostfix: ['刀'] },
-    { code: 'EUR', symbol: '€', symSize: '12px', flag: '🇪🇺', regionCode: 'EU', name: '欧元', decimals: 2, popular: true, zh: ['欧元'], zhUnitPostfix: ['欧'] },
-    { code: 'JPY', symbol: 'JP¥', symSize: '10px', flag: '🇯🇵', regionCode: 'JP', name: '日元', decimals: 0, popular: true, zh: ['日元', '日币'], zhUnitPostfix: ['円'] },
+    { code: 'USD', symbol: '$', symSize: '12px', flag: '🇺🇸', regionCode: 'US', name: '美元', decimals: 2, popular: true, zh: ['美元', '美金', '美刀', '美圆'], zhUnitPostfix: ['刀'] },
+    { code: 'EUR', symbol: '€', symSize: '12px', flag: '🇪🇺', regionCode: 'EU', name: '欧元', decimals: 2, popular: true, zh: ['欧元', '欧圆'], zhUnitPostfix: ['欧'] },
+    { code: 'JPY', symbol: 'JP¥', symSize: '10px', flag: '🇯🇵', regionCode: 'JP', name: '日元', decimals: 0, popular: true, zh: ['日元', '日币', '日圆'], zhUnitPostfix: ['円'] },
     { code: 'GBP', symbol: '£', symSize: '12px', flag: '🇬🇧', regionCode: 'GB', name: '英镑', decimals: 2, popular: true, zh: ['英镑'], zhUnitPostfix: ['镑'] },
+    { code: 'CNY', symbol: 'CN¥', symSize: '10px', flag: '🇨🇳', regionCode: 'CN', name: '人民币', decimals: 2, popular: true, zh: ['人民币', '人名币', 'RMB'], zhUnitPostfix: [] },
     { code: 'HKD', symbol: 'HK$', symSize: '10px', flag: '🇭🇰', regionCode: 'HK', name: '港币', decimals: 2, popular: true, zh: ['港币', '港元'], zhUnitPostfix: [] },
     { code: 'TWD', symbol: 'NT$', symSize: '10px', flag: '🇹🇼', regionCode: 'TW', name: '新台币', decimals: 2, popular: false, zh: ['新台币', '台币'], zhUnitPostfix: [] },
     { code: 'KRW', symbol: '₩', symSize: '12px', flag: '🇰🇷', regionCode: 'KR', name: '韩元', decimals: 0, popular: false, zh: ['韩元', '韩币'], zhUnitPostfix: [] },
@@ -49,8 +46,27 @@
     { code: 'HUF', symbol: 'Ft', symSize: '11px', flag: '🇭🇺', regionCode: 'HU', name: '匈牙利福林', decimals: 2, popular: false, zh: ['匈牙利福林'], zhUnitPostfix: [] }
   ];
 
-  // 11 个高频快捷币种（配合第 12 格「地球图标 + 全部 35 ▾」组成 3×4 满格矩阵）
-  const POPULAR_CODES = ['USD', 'EUR', 'JPY', 'GBP', 'HKD', 'TRY', 'EGP', 'CLP', 'PHP', 'THB', 'CNY'];
+  // v1.5.0 单一 35 币种默认优先序（首行 USD/EUR/JPY/CNY/GBP，前 11 项默认 2 行全覆盖高频）
+  const DEFAULT_POPULAR_ORDER = [
+    // 第 1 行（1~5）
+    'USD', 'EUR', 'JPY', 'CNY', 'GBP',
+    // 第 2 行（6~11）
+    'HKD', 'KRW', 'TWD', 'SGD', 'AUD', 'CAD',
+    // 第 3 行（12~17）
+    'THB', 'MYR', 'CHF', 'TRY', 'PHP', 'VND',
+    // 第 4 行（18~23）
+    'NZD', 'IDR', 'INR', 'BRL', 'MXN', 'AED',
+    // 第 5 行（24~29）
+    'SAR', 'RUB', 'SEK', 'NOK', 'DKK', 'PLN',
+    // 第 6 行（30~35）
+    'CZK', 'HUF', 'ZAR', 'ILS', 'EGP', 'CLP'
+  ];
+
+  // 兼容导出：指向默认前 11 项（供 content.js 等无参调用保持兼容）
+  const POPULAR_CODES = DEFAULT_POPULAR_ORDER.slice(0, 11);
+
+  // 7 种非 Frankfurter/ECB 覆盖币种（Hover 历史走势严格 0 外网请求直走本地快照）
+  const FRANKFURTER_UNSUPPORTED = new Set(['TWD', 'VND', 'EGP', 'CLP', 'RUB', 'AED', 'SAR']);
 
   // 9 个置顶推荐目标币种
   const PRIORITY_TARGET_CODES = ['CNY', 'USD', 'EUR', 'JPY', 'GBP', 'HKD', 'SGD', 'AUD', 'CAD'];
@@ -108,6 +124,58 @@
 
   function isValidCurrency(code) {
     return typeof code === 'string' && Object.prototype.hasOwnProperty.call(CURRENCY_DICT, code);
+  }
+
+  function isFrankfurterSupported(fromCode, toCode) {
+    if (!isValidCurrency(fromCode) || !isValidCurrency(toCode)) return false;
+    return !FRANKFURTER_UNSUPPORTED.has(fromCode) && !FRANKFURTER_UNSUPPORTED.has(toCode);
+  }
+
+  /**
+   * 自愈清洗 35 币种有序全排列：剔除非法值、去重、按 DEFAULT_POPULAR_ORDER 补尾
+   */
+  function sanitizePopularOrder(raw) {
+    const seen = new Set();
+    const out = [];
+    if (Array.isArray(raw)) {
+      for (let i = 0; i < raw.length; i++) {
+        const code = raw[i];
+        if (isValidCurrency(code) && !seen.has(code)) {
+          seen.add(code);
+          out.push(code);
+        }
+      }
+    }
+    for (let i = 0; i < DEFAULT_POPULAR_ORDER.length; i++) {
+      const code = DEFAULT_POPULAR_ORDER[i];
+      if (!seen.has(code)) {
+        seen.add(code);
+        out.push(code);
+      }
+    }
+    return out;
+  }
+
+  function isPopularOrderDefault(order) {
+    if (!Array.isArray(order) || order.length !== DEFAULT_POPULAR_ORDER.length) return false;
+    for (let i = 0; i < DEFAULT_POPULAR_ORDER.length; i++) {
+      if (order[i] !== DEFAULT_POPULAR_ORDER[i]) return false;
+    }
+    return true;
+  }
+
+  function clampQuickRows(rows) {
+    const n = Number(rows);
+    if (!Number.isInteger(n) || n < 1 || n > 6) return 2;
+    return n;
+  }
+
+  /**
+   * 根据 1~6 行配置计算快捷网格展示币种数：min(35, 6R - 1) -> 5/11/17/23/29/35
+   */
+  function getVisibleQuickCount(rows) {
+    const r = clampQuickRows(rows);
+    return Math.min(ALL_CURRENCIES.length, 6 * r - 1);
   }
 
   function findCurrency(code) {
@@ -183,12 +251,79 @@
   }
 
   /**
-   * 返回当前模式下的互斥双分组货币列表（总计 35 项，无重复）
-   * - mode === "target": 推荐目标 (9) + 更多货币 (26, ISO A-Z)
-   * - mode === "source" (默认): 常用货币 (11) + 更多货币 (24, ISO A-Z)
+   * 返回当前模式下的分组货币列表（总计 35 项，无重复）
+   * - 无 opts（如 content.js:854 无参调用）：保持 v1.4.2 100% 向后兼容
+   *   - mode === "target": 推荐目标 (9) + 更多货币 (26, ISO A-Z)
+   *   - mode === "source": 常用货币 (11) + 更多货币 (24, ISO A-Z)
+   * - 传入 opts = { popularOrder, quickRows }（Popup v1.5.0 调用）：
+   *   - mode === "source":
+   *     - quickRows === 6: 单组 全部货币 (35)（按 popularOrder）
+   *     - 1 <= quickRows <= 5: 当前网格展示 (N) + 其余货币 (35-N)
+   *   - mode === "target":
+   *     - 推荐目标 (9) + 其余货币 (26)（按 popularOrder 顺序）
    */
-  function getGroupedCurrencies(mode) {
+  function getGroupedCurrencies(mode, opts) {
     const isTarget = mode === 'target';
+
+    if (opts && typeof opts === 'object') {
+      const order = sanitizePopularOrder(opts.popularOrder);
+      if (isTarget) {
+        const recSet = new Set(PRIORITY_TARGET_CODES);
+        const primaryItems = [];
+        for (let i = 0; i < PRIORITY_TARGET_CODES.length; i++) {
+          const c = CURRENCY_DICT[PRIORITY_TARGET_CODES[i]];
+          if (c) primaryItems.push(c);
+        }
+        const restItems = [];
+        for (let i = 0; i < order.length; i++) {
+          if (!recSet.has(order[i])) {
+            restItems.push(CURRENCY_DICT[order[i]]);
+          }
+        }
+        return [
+          {
+            key: 'recommended',
+            label: `推荐目标 (${primaryItems.length})`,
+            items: primaryItems
+          },
+          {
+            key: 'rest',
+            label: `其余货币 (${restItems.length})`,
+            items: restItems
+          }
+        ];
+      }
+
+      const r = clampQuickRows(opts.quickRows);
+      if (r === 6) {
+        const allItems = order.map((code) => CURRENCY_DICT[code]);
+        return [
+          {
+            key: 'all',
+            label: `全部货币 (${allItems.length})`,
+            items: allItems
+          }
+        ];
+      }
+
+      const visibleCount = getVisibleQuickCount(r);
+      const gridItems = order.slice(0, visibleCount).map((code) => CURRENCY_DICT[code]);
+      const restItems = order.slice(visibleCount).map((code) => CURRENCY_DICT[code]);
+      return [
+        {
+          key: 'grid',
+          label: `当前网格展示 (${gridItems.length})`,
+          items: gridItems
+        },
+        {
+          key: 'rest',
+          label: `其余货币 (${restItems.length})`,
+          items: restItems
+        }
+      ];
+    }
+
+    // 无 opts 向后兼容分支（保障 content.js:854 零改动稳定运行）
     const primaryCodes = isTarget ? PRIORITY_TARGET_CODES : POPULAR_CODES;
     const primarySet = new Set(primaryCodes);
 
@@ -222,7 +357,7 @@
   }
 
   /**
-   * 6 档确定性相关性权重过滤（同档按当前 mode 默认展开序决胜）
+   * 6 档确定性相关性权重过滤（同档按当前 mode & opts 默认展开序决胜）
    * rank 0: code === q
    * rank 1: symbol === q
    * rank 2: name === q || zhList.includes(q)
@@ -230,8 +365,8 @@
    * rank 4: name.startsWith(q) || zhList.some(z => z.startsWith(q))
    * rank 5: 任一字段 includes(q)
    */
-  function filterCurrencies(rawQuery, mode) {
-    const groups = getGroupedCurrencies(mode);
+  function filterCurrencies(rawQuery, mode, opts) {
+    const groups = getGroupedCurrencies(mode, opts);
     const ordered = [];
     for (let g = 0; g < groups.length; g++) {
       const items = groups[g].items;
@@ -320,11 +455,18 @@
   const api = {
     ALL_CURRENCIES,
     CURRENCY_DICT,
+    DEFAULT_POPULAR_ORDER,
     POPULAR_CODES,
+    FRANKFURTER_UNSUPPORTED,
     PRIORITY_TARGET_CODES,
     DEFAULT_COMMON_AMOUNTS,
     FALLBACK,
     isValidCurrency,
+    isFrankfurterSupported,
+    sanitizePopularOrder,
+    isPopularOrderDefault,
+    clampQuickRows,
+    getVisibleQuickCount,
     findCurrency,
     symbolOf,
     flagOf,

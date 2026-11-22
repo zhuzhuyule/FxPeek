@@ -7,73 +7,92 @@
 <title>汇率快捷换算</title>
 <link rel="stylesheet" href="popup.css">
 </head>
-<body>
+<body data-quick-rows="2">
+  <!-- 1. 精简单行顶栏（26px） -->
   <header class="fx-topbar">
-    <div class="fx-topbar-row1">
-      <div class="fx-brand-group">
-        <h1 class="fx-title">汇率快捷换算</h1>
-        <span class="fx-version-tag">v1.4</span>
-      </div>
-      <div class="fx-topbar-actions">
-        <label class="fx-auto-toggle" for="pageAutoToggle" title="开启后在网页价格旁自动展示折算微标">
-          <span class="fx-auto-label">自动识别</span>
-          <input type="checkbox" id="pageAutoToggle" class="fx-toggle-input" role="switch">
-          <span class="fx-toggle-track" aria-hidden="true">
-            <span class="fx-toggle-thumb"></span>
-          </span>
-        </label>
-        <button id="refreshBtn" type="button" class="fx-icon-btn" title="强制刷新汇率（默认每日自动更新）" aria-label="强制刷新汇率">
-          <svg class="fx-ico-refresh" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M13.5 8a5.5 5.5 0 1 1-1.4-3.68"/>
-            <path d="M13.5 3.2v3.2h-3.2"/>
-          </svg>
-          <svg class="fx-ico-check" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M3.2 8.4l3.1 3.1 6.5-6.8"/>
-          </svg>
-        </button>
-      </div>
+    <div class="fx-brand-group">
+      <h1 class="fx-title">汇率快捷换算</h1>
+      <span class="fx-version-tag">v1.5</span>
     </div>
 
-    <div class="fx-topbar-row2">
-      <div class="fx-target-wrap">
-        <span class="fx-target-label" id="targetCurLabel">目标</span>
-        <button
-          type="button"
-          id="targetCurBtn"
-          class="fx-target-btn"
-          aria-labelledby="targetCurLabel targetCurCode"
-          aria-haspopup="dialog"
-          aria-expanded="false"
-          aria-controls="fxCurrencyPicker"
-        >
-          <span id="targetSymBadge" class="fx-target-sym" data-sym-len="3">CN¥</span>
-          <span id="targetFlagSlot" class="fx-flag-slot"></span>
-          <span id="targetCurCode" class="fx-target-code">CNY</span>
-          <span id="targetCurName" class="fx-target-name">人民币</span>
-          <span class="fx-target-caret" aria-hidden="true">▾</span>
-        </button>
-      </div>
-      <nav class="fx-seg-tabs" role="tablist" aria-label="功能视图切换">
-        <button id="tabConvert" type="button" class="fx-seg-tab active" role="tab" aria-selected="true" aria-controls="viewConvert">快捷换算</button>
-        <button id="tabRates" type="button" class="fx-seg-tab" role="tab" aria-selected="false" aria-controls="viewRates">汇率一览</button>
-      </nav>
+    <nav class="fx-seg-tabs" role="tablist" aria-label="功能视图切换">
+      <button id="tabConvert" type="button" class="fx-seg-tab active" role="tab" aria-selected="true" aria-controls="viewConvert">快捷换算</button>
+      <button id="tabRates" type="button" class="fx-seg-tab" role="tab" aria-selected="false" aria-controls="viewRates">汇率一览</button>
+    </nav>
+
+    <div class="fx-topbar-actions">
+      <label class="fx-auto-toggle" for="pageAutoToggle" title="开启后在网页价格旁自动展示折算微标">
+        <span class="fx-auto-label">自动</span>
+        <input type="checkbox" id="pageAutoToggle" class="fx-toggle-input" role="switch">
+        <span class="fx-toggle-track" aria-hidden="true">
+          <span class="fx-toggle-thumb"></span>
+        </span>
+      </label>
+      <button id="refreshBtn" type="button" class="fx-icon-btn" title="强制刷新汇率（默认每日自动更新）" aria-label="强制刷新汇率">
+        <svg class="fx-ico-refresh" viewBox="0 0 16 16" width="13.5" height="13.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M13.5 8a5.5 5.5 0 1 1-1.4-3.68"/>
+          <path d="M13.5 3.2v3.2h-3.2"/>
+        </svg>
+        <svg class="fx-ico-check" viewBox="0 0 16 16" width="13.5" height="13.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M3.2 8.4l3.1 3.1 6.5-6.8"/>
+        </svg>
+      </button>
     </div>
   </header>
 
   <main>
+    <!-- 快捷换算 Tab -->
     <section id="viewConvert" role="tabpanel" aria-labelledby="tabConvert">
-      <div class="fx-focus-group">
-        <!-- 源币种聚焦卡片 -->
-        <div class="fx-source-card">
+      <!-- 2. 融合源区主卡 .fx-source-hub -->
+      <section class="fx-source-hub" aria-label="快捷源币种与金额输入">
+        <!-- 2a. 卡片头：行数调节 + 排序入口 -->
+        <div class="fx-hub-head">
+          <span class="fx-hub-title">快捷源币种</span>
+          <div class="fx-hub-controls">
+            <div class="fx-rows-stepper" role="group" aria-label="快捷币种展示行数">
+              <button id="rowsDecBtn" type="button" class="fx-rows-step-btn" title="减少一行" aria-label="减少一行">−</button>
+              <button
+                id="rowsValBtn"
+                type="button"
+                class="fx-rows-val-btn"
+                aria-haspopup="menu"
+                aria-expanded="false"
+                aria-controls="fxRowsPopover"
+                title="点击快速选择 1~6 行"
+              >2行 ▾</button>
+              <button id="rowsIncBtn" type="button" class="fx-rows-step-btn" title="增加一行" aria-label="增加一行">+</button>
+            </div>
+            <button
+              id="openSortBtn"
+              type="button"
+              class="fx-sort-trigger"
+              aria-haspopup="dialog"
+              aria-expanded="false"
+              aria-controls="fxSortSheet"
+              title="自定义 35 种货币优先展示顺序"
+            >
+              <svg viewBox="0 0 12 12" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" aria-hidden="true">
+                <path d="M1.8 3h8.4M1.8 6h8.4M1.8 9h8.4"/>
+              </svg>
+              <span>排序</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- 2b. 6 列快捷币种网格（1~6 行动态渲染） -->
+        <div id="currencyGrid" class="fx-quick-grid" role="group" aria-label="快捷源币种"></div>
+
+        <!-- 2c. 放大源币种信息 + 26px 等宽价格输入行 -->
+        <div class="fx-source-input-zone">
           <button
             type="button"
             class="fx-source-trigger"
             id="sourceTrigger"
-            aria-haspopup="dialog"
+            aria-haspopup="listbox"
             aria-expanded="false"
             aria-controls="fxCurrencyPicker"
             aria-label="选择或切换源币种"
-            title="点击切换全部 35 种货币"
+            title="点击搜索或切换全部 35 种货币"
           >
             <span id="sourceSymBadge" class="fx-hero-sym" data-sym-len="1">$</span>
             <span class="fx-source-meta">
@@ -86,75 +105,108 @@
               <span id="sourceNameText" class="fx-source-name">美元</span>
             </span>
           </button>
-          <input id="amountInput" class="fx-amount-input" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" value="100" aria-label="输入待换算金额" placeholder="0">
+          <input
+            id="amountInput"
+            class="fx-amount-input"
+            type="text"
+            inputmode="decimal"
+            autocomplete="off"
+            spellcheck="false"
+            value="100"
+            aria-label="输入待换算金额"
+            placeholder="0"
+          >
         </div>
 
-        <!-- 折算结果主卡片 -->
-        <div class="fx-result-card" aria-live="polite">
-          <div class="fx-result-top">
-            <div class="fx-result-main">
-              <span id="resultSymBadge" class="fx-result-sym" data-sym-len="3">CN¥</span>
-              <span id="resultFlagSlot" class="fx-flag-slot"></span>
-              <span id="resultValue" class="fx-result-value">—</span>
-            </div>
-            <button id="copyResultBtn" type="button" class="fx-copy-icon-btn" title="复制折算金额" aria-label="复制折算金额">
-              <svg class="fx-ico-copy" viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/>
-                <path d="M10.5 5.5V3.8A1.3 1.3 0 0 0 9.2 2.5H3.8A1.3 1.3 0 0 0 2.5 3.8v5.4a1.3 1.3 0 0 0 1.3 1.3h1.7"/>
-              </svg>
-              <svg class="fx-ico-copied" viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <path d="M3.2 8.4l3.1 3.1 6.5-6.8"/>
-              </svg>
-            </button>
+        <!-- 2d. 底部停靠式常用价区 -->
+        <div class="fx-hub-amounts" aria-label="常用价">
+          <div class="fx-amounts-head">
+            <span class="fx-amounts-title">常用价</span>
+            <button id="resetAmountsBtn" type="button" class="fx-link-btn" hidden>恢复默认</button>
           </div>
-          <div class="fx-result-bottom">
-            <span id="resultLabel" class="fx-result-label">约合人民币 · CNY</span>
-            <span id="rateLine" class="fx-rate-line">—</span>
-          </div>
+          <div id="amountChips" class="fx-amounts-grid"></div>
         </div>
-      </div>
-
-      <!-- 快捷币种 3×4 满格矩阵 -->
-      <section class="fx-block fx-section-quick" aria-label="快捷币种">
-        <div class="fx-block-head">
-          <span class="fx-block-title">快捷币种</span>
-          <span class="fx-block-sub">点选立即切换源币种</span>
-        </div>
-        <div id="currencyGrid" class="fx-quick-grid"></div>
       </section>
 
-      <!-- 最近使用（最多 6 条 LRU / 视窗限高 3 行） -->
-      <section class="fx-block fx-section-recent" id="recentSection" aria-label="最近使用">
-        <div id="recentEmptyBar" class="fx-recent-empty" hidden>最近使用 · 暂无记录</div>
+      <!-- 3. 目标单行大区间 .fx-target-bar -->
+      <section class="fx-target-bar" aria-live="polite" aria-label="目标币种与折算结果">
+        <div class="fx-target-main">
+          <button
+            type="button"
+            id="targetCurBtn"
+            class="fx-target-trigger"
+            role="button"
+            aria-haspopup="listbox"
+            aria-expanded="false"
+            aria-controls="fxCurrencyPicker"
+            title="点击切换目标币种"
+          >
+            <span id="targetFlagSlot" class="fx-flag-slot"></span>
+            <span id="targetSymBadge" class="fx-target-sym" data-sym-len="3">CN¥</span>
+            <span id="targetCurCode" class="fx-target-code">CNY</span>
+            <span class="fx-target-caret" aria-hidden="true">▾</span>
+          </button>
+
+          <span id="resultValue" class="fx-result-value">—</span>
+
+          <button id="copyResultBtn" type="button" class="fx-copy-icon-btn" title="复制折算金额" aria-label="复制折算金额">
+            <svg class="fx-ico-copy" viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/>
+              <path d="M10.5 5.5V3.8A1.3 1.3 0 0 0 9.2 2.5H3.8A1.3 1.3 0 0 0 2.5 3.8v5.4a1.3 1.3 0 0 0 1.3 1.3h1.7"/>
+            </svg>
+            <svg class="fx-ico-copied" viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M3.2 8.4l3.1 3.1 6.5-6.8"/>
+            </svg>
+          </button>
+        </div>
+
+        <div class="fx-target-sub">
+          <span id="resultLabel" class="fx-result-label">约合人民币</span>
+          <span id="rateLine" class="fx-rate-line">—</span>
+        </div>
+      </section>
+
+      <!-- 4. 最近转化区（6 Pin + 6 普通 LRU，实时重算 + 涨跌胶囊 + Hover SVG 走势） -->
+      <section class="fx-block fx-section-recent" id="recentSection" aria-label="最近转化">
+        <div id="recentEmptyBar" class="fx-recent-empty" hidden>最近转化 · 暂无记录</div>
         <div id="recentUndoBar" class="fx-recent-undo" hidden>
-          <span>已清空最近使用</span>
+          <span id="recentUndoText">已清空未固定记录</span>
           <button id="recentUndoBtn" type="button" class="fx-link-btn">撤销</button>
         </div>
         <div id="recentContent">
           <div class="fx-block-head">
-            <span id="recentTitle" class="fx-block-title">最近使用 (0/6)</span>
+            <span id="recentTitle" class="fx-block-title">最近转化 (0)</span>
             <button id="clearRecentBtn" type="button" class="fx-link-btn fx-link-danger">清空</button>
           </div>
           <div id="recentList" class="fx-recent-list" role="list"></div>
         </div>
       </section>
-
-      <!-- 常用价（5 列等宽胶囊 + 原地内联添加） -->
-      <section class="fx-block fx-section-amounts" aria-label="常用价">
-        <div class="fx-block-head">
-          <span class="fx-block-title">常用价</span>
-          <button id="resetAmountsBtn" type="button" class="fx-link-btn" hidden>恢复默认</button>
-        </div>
-        <div id="amountChips" class="fx-amounts-grid"></div>
-      </section>
     </section>
 
-    <!-- 汇率一览 Tab（35 币种 6 列严格对齐） -->
+    <!-- 汇率一览 Tab（35 币种 6 列对齐 + 顶部工具栏目标基准切换） -->
     <section id="viewRates" role="tabpanel" aria-labelledby="tabRates" hidden>
-      <div class="fx-rates-search-wrap">
-        <input id="ratesSearchInput" type="text" class="fx-rates-search" placeholder="搜索币种代码/中文名（如 JPY、日元、比索）" aria-label="搜索币种">
-        <button id="ratesSearchClear" type="button" class="fx-search-clear" title="清除搜索" aria-label="清除搜索" hidden>✕</button>
+      <div class="fx-rates-toolbar">
+        <div class="fx-rates-search-wrap">
+          <input id="ratesSearchInput" type="text" class="fx-rates-search" placeholder="搜索代码/中文名（如 JPY、日元）" aria-label="搜索币种">
+          <button id="ratesSearchClear" type="button" class="fx-search-clear" title="清除搜索" aria-label="清除搜索" hidden>✕</button>
+        </div>
+        <button
+          type="button"
+          id="ratesTargetBtn"
+          class="fx-rates-target-btn"
+          aria-haspopup="listbox"
+          aria-expanded="false"
+          aria-controls="fxCurrencyPicker"
+          title="切换汇率一览目标基准币种"
+        >
+          <span class="fx-rates-tgt-lbl">目标</span>
+          <span id="ratesTargetFlagSlot" class="fx-flag-slot"></span>
+          <span id="ratesTargetSym" class="fx-rates-tgt-sym" data-sym-len="3">CN¥</span>
+          <span id="ratesTargetCode" class="fx-rates-tgt-code">CNY</span>
+          <span class="fx-target-caret" aria-hidden="true">▾</span>
+        </button>
       </div>
+
       <div class="fx-rates-table">
         <div class="fx-rates-head" aria-hidden="true">
           <span>符号</span>
@@ -169,27 +221,35 @@
     </section>
   </main>
 
+  <!-- 5. 精简底栏（21px） -->
   <footer class="fx-footer">
     <span id="cacheTimeLine" class="fx-cache-time">汇率更新于 —（每日自动更新）</span>
     <span id="footerSource" class="fx-footer-source" title="数据来源：open.er-api 全球多源与 Frankfurter（欧洲央行参考价）">ECB · 多源</span>
   </footer>
 
+  <!-- 行数速选气泡（1~6 行，z-index: 105） -->
+  <div id="fxRowsPopover" class="fx-rows-popover" role="menu" aria-label="选择快捷币种行数" hidden></div>
+
+  <!-- Hover 纯 SVG 汇率走势 Popover（264px，z-index: 110） -->
+  <div id="fxTrendPopover" class="fx-trend-popover" role="dialog" aria-label="汇率走势详情" data-placement="top" hidden></div>
+
+  <!-- Autosuggestion 5 列对齐货币选择弹层（z-index: 120） -->
   <div id="fxPickerBackdrop" class="fx-picker-backdrop" hidden></div>
   <div
     id="fxCurrencyPicker"
     class="fx-picker"
     role="dialog"
     aria-modal="true"
-    aria-labelledby="fxPickerTitle"
+    aria-label="选择货币"
     data-mode="source"
+    data-placement="bottom"
     hidden
   >
-    <div class="fx-picker-head">
-      <span id="fxPickerTitle" class="fx-picker-title">选择源币种</span>
-      <button id="fxPickerClose" type="button" class="fx-picker-close" aria-label="关闭币种选择" title="关闭 (Esc)">×</button>
-    </div>
-
-    <div class="fx-picker-search-wrap">
+    <div class="fx-picker-topbar">
+      <svg class="fx-picker-search-ico" viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <circle cx="7" cy="7" r="4.6"/>
+        <path d="M10.5 10.5L14 14"/>
+      </svg>
       <input
         id="fxPickerSearch"
         type="text"
@@ -203,7 +263,8 @@
         spellcheck="false"
         aria-label="筛选货币"
       >
-      <button id="fxPickerSearchClear" type="button" class="fx-search-clear" aria-label="清除筛选" hidden>✕</button>
+      <button id="fxPickerSearchClear" type="button" class="fx-picker-clear" aria-label="清除筛选" title="清除" hidden>✕</button>
+      <button id="fxPickerClose" type="button" class="fx-picker-close" aria-label="关闭币种选择" title="关闭 (Esc)">×</button>
     </div>
 
     <div class="fx-picker-colhead" aria-hidden="true">
@@ -214,7 +275,52 @@
       <span></span>
     </div>
 
-    <div id="fxPickerList" class="fx-picker-list" role="listbox" tabindex="-1" aria-labelledby="fxPickerTitle"></div>
+    <div id="fxPickerList" class="fx-picker-list" role="listbox" tabindex="-1" aria-label="货币列表"></div>
+  </div>
+
+  <!-- 自定义常用币种排序浮层（z-index: 125） -->
+  <div id="fxSortBackdrop" class="fx-sort-backdrop" hidden></div>
+  <div
+    id="fxSortSheet"
+    class="fx-sort-sheet"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="fxSortTitle"
+    hidden
+  >
+    <div class="fx-sort-head">
+      <span id="fxSortTitle" class="fx-sort-title">调整快捷币种顺序</span>
+      <button id="fxSortClose" type="button" class="fx-picker-close" aria-label="关闭排序浮层" title="关闭 (Esc)">×</button>
+    </div>
+
+    <div class="fx-sort-search-wrap">
+      <svg class="fx-sort-search-ico" viewBox="0 0 16 16" width="12.5" height="12.5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <circle cx="7" cy="7" r="4.6"/>
+        <path d="M10.5 10.5L14 14"/>
+      </svg>
+      <input
+        id="fxSortSearch"
+        type="text"
+        class="fx-sort-search"
+        placeholder="搜索代码 / 符号 / 中文名以快速置顶"
+        autocomplete="off"
+        spellcheck="false"
+        aria-label="搜索要置顶的币种"
+      >
+      <button id="fxSortSearchClear" type="button" class="fx-picker-clear" aria-label="清除搜索" title="清除" hidden>✕</button>
+    </div>
+
+    <div class="fx-sort-hintbar">
+      <span id="fxSortHint" class="fx-sort-hint">前 11 位直接展示（当前 2 行）</span>
+      <button id="fxSortResetBtn" type="button" class="fx-link-btn" hidden>恢复默认</button>
+    </div>
+
+    <div id="fxSortList" class="fx-sort-list" role="list"></div>
+
+    <div class="fx-sort-foot">
+      <span class="fx-sort-foot-note">修改即时生效</span>
+      <button id="fxSortDoneBtn" type="button" class="fx-sort-done-btn">完成</button>
+    </div>
   </div>
 
   <div id="fxToast" class="fx-toast" role="status" aria-live="polite" hidden></div>
