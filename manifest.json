@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "汇率快捷换算",
-  "version": "1.4.1",
+  "version": "1.4.2",
   "description": "多币种（35种全球主流货币）跟随系统深浅色皮肤、5列严格对齐货币选择器、每日自动汇率同步、最近换算缓存、自定义常用价及高精度网页价格识别。",
   "permissions": [
     "storage",

@@ -1,6 +1,12 @@
-# 汇率快捷换算（Chrome 扩展）v1.4.1
+# 汇率快捷换算（Chrome 扩展）v1.4.2
 
 支持全球 35 种主流及高频币种（美元、欧元、日元、英镑、人民币、港币、土耳其里拉、埃及镑、智利比索、菲律宾比索等）的跟随系统深/浅色双皮肤、5 列严格对齐货币选择弹层、每日自然日自动同步汇率、最近使用缓存、自定义常用价及高精度网页价格自动识别。
+
+## v1.4.2 核心升级
+
+- **受控管理 `selectionTimer` 与插件 UI 事件跳过**：模块级管理划词防抖定时器并在 `hideSelUI()` / `showDirectCard()` 入口统一清理，全局 `mouseup` 监听跳过 `.fx-badge` / `.fx-card` / `[data-fx-ui="1"]` 内部事件，彻底根治点击内联微标后 50ms 浮卡闪现消失与卡片内点击自毁问题；外部点击收起升级为捕获阶段（`{ capture: true }`）的 `pointerdown` / `mousedown` 双守卫。
+- **浮卡来源隔离（`dataset.fxSource = 'badge' | 'selection'`）**：显式区分微标点击与划词唤起两类浮卡来源，微标浮卡展开且无新有效划词选区时 `handleSelection()` 直接保护不误关，同时支持新划选有效价格时平滑切换为划词浮卡。
+- **零穿透事件冒泡隔离**：为 `.fx-badge` 补齐 `pointerdown`/`mousedown`/`pointerup`/`mouseup` 冒泡阻断并保留 `click` 默认跳转防护；为 `.fx-card` 根节点补齐 `pointerdown`/`mousedown`/`pointerup`/`mouseup`/`click` 冒泡隔离（严禁调用 `preventDefault()`），确保原生 `<select>` 下拉框及内部按钮稳定交互且零事件穿透至 Google One `jsaction` 等宿主容器。
 
 ## v1.4.1 核心升级（网页价格识别 SPA 兼容性加固）
 

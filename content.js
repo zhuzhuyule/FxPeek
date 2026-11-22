@@ -23,6 +23,18 @@
 
   let selCard = null;
   let activeCardUpdater = null;
+  let selectionTimer = null;
+
+  function clearSelectionTimer() {
+    if (selectionTimer !== null) {
+      clearTimeout(selectionTimer);
+      selectionTimer = null;
+    }
+  }
+
+  function stopEventPropagation(e) {
+    e.stopPropagation();
+  }
 
   // 页面环境缓存（DIAG-11 + v1.4.1 语言与同页 ¥ 一致性画像）
   const pageEnv = {
@@ -180,6 +192,11 @@
     badge.setAttribute('data-fx-ui', '1');
     populateBadgeContent(badge, info);
 
+    // v1.4.2：阻断指针事件向宿主容器（如 Google One jsaction / <button> / <a>）冒泡穿透
+    ['pointerdown', 'mousedown', 'pointerup', 'mouseup'].forEach((evt) => {
+      badge.addEventListener(evt, stopEventPropagation);
+    });
+
     badge.addEventListener('click', (e) => {
       // DIAG-12：防 <a> 内点击微标误跳商品链接
       e.preventDefault();
@@ -192,7 +209,7 @@
       };
       if (!Number.isFinite(currentInfo.value) || currentInfo.value <= 0) return;
       syncToPopup(currentInfo.value, currentInfo.code);
-      showDirectCard(badge.getBoundingClientRect(), currentInfo, currentInfo.raw);
+      showDirectCard(badge.getBoundingClientRect(), currentInfo, currentInfo.raw, 'badge');
     });
 
     return badge;
@@ -657,6 +674,7 @@
 
   // ---------- 划选即时卡片（明皮强隔离 + 零 innerHTML + 实时同步） ----------
   function hideSelUI() {
+    clearSelectionTimer();
     if (selCard) {
       removeExtensionNode(selCard);
       selCard = null;
@@ -673,18 +691,21 @@
 
   function handleSelection() {
     const sel = window.getSelection();
+    const isBadgeCardOpen = Boolean(selCard && selCard.dataset.fxSource === 'badge');
     if (!sel || sel.isCollapsed) {
+      if (isBadgeCardOpen) return;
       hideSelUI();
       return;
     }
+
+    if (selCard && (isInsideExtensionUI(sel.anchorNode) || isInsideExtensionUI(sel.focusNode))) return;
 
     const text = sel.toString().trim();
     if (!text || text.length > 80) {
+      if (isBadgeCardOpen) return;
       hideSelUI();
       return;
     }
-
-    if (selCard && selCard.contains(sel.anchorNode)) return;
 
     let contextStr = text;
     try {
@@ -711,37 +732,46 @@
     }
 
     if (!info) {
+      if (isBadgeCardOpen) return;
       hideSelUI();
       return;
     }
 
-    if (selCard && selCard.dataset.fxText === text) return;
+    if (selCard && selCard.dataset.fxSource === 'selection' && selCard.dataset.fxText === text) return;
 
     let rect;
     try {
       rect = sel.getRangeAt(0).getBoundingClientRect();
     } catch (e) {
-      hideSelUI();
+      if (!isBadgeCardOpen) hideSelUI();
       return;
     }
     if (!rect || (rect.width === 0 && rect.height === 0)) {
-      hideSelUI();
+      if (!isBadgeCardOpen) hideSelUI();
       return;
     }
 
     syncToPopup(info.value, info.code);
-    showDirectCard(rect, info, text);
+    showDirectCard(rect, info, text, 'selection');
   }
 
-  function showDirectCard(rect, info, selText) {
+  function showDirectCard(rect, info, selText, source = 'selection') {
+    clearSelectionTimer();
     hideSelUI();
 
+    const cardSource = source === 'badge' ? 'badge' : 'selection';
     let activeCode = FXC.isValidCurrency(info.code) ? info.code : 'USD';
 
     const card = document.createElement('div');
     card.className = 'fx-card';
     card.setAttribute('data-fx-ui', '1');
     card.dataset.fxText = selText;
+    card.dataset.fxSource = cardSource;
+
+    // v1.4.2：浮卡根节点冒泡隔离（仅 stopPropagation，严禁 preventDefault 以保障原生 <select> 与内部按钮）
+    ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'].forEach((evt) => {
+      card.addEventListener(evt, stopEventPropagation);
+    });
 
     // 1. Header（安全 DOM API，彻底禁止 innerHTML）
     const header = document.createElement('div');
@@ -775,7 +805,10 @@
     closeBtn.textContent = '✕';
     closeBtn.title = '关闭';
     closeBtn.setAttribute('aria-label', '关闭换算卡片');
-    closeBtn.addEventListener('click', hideSelUI);
+    closeBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      hideSelUI();
+    });
 
     header.appendChild(origBox);
     header.appendChild(closeBtn);
@@ -956,11 +989,23 @@
     selCard = card;
   }
 
-  document.addEventListener('mouseup', () => setTimeout(handleSelection, 50));
-  document.addEventListener('mousedown', (e) => {
-    if (selCard && selCard.contains(e.target)) return;
-    hideSelUI();
+  document.addEventListener('mouseup', (e) => {
+    if (isInsideExtensionUI(e.target)) return;
+    clearSelectionTimer();
+    selectionTimer = setTimeout(() => {
+      selectionTimer = null;
+      handleSelection();
+    }, 50);
   });
+
+  function handleOutsidePointerDown(e) {
+    if (!selCard) return;
+    if (isInsideExtensionUI(e.target)) return;
+    hideSelUI();
+  }
+  document.addEventListener('pointerdown', handleOutsidePointerDown, { capture: true });
+  document.addEventListener('mousedown', handleOutsidePointerDown, { capture: true });
+
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') hideSelUI();
   });
