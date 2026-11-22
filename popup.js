@@ -6,6 +6,8 @@
   const FXP = globalThis.FXParser;
 
   const $ = (id) => document.getElementById(id);
+  const SVG_NS = 'http://www.w3.org/2000/svg';
+  const POPULAR_CODE_SET = new Set(FXC.POPULAR_CODES);
 
   // ---------- 状态 ----------
   let rates = Object.assign({}, FXC.FALLBACK.rates);
@@ -40,6 +42,21 @@
   let undoRecentSnapshot = null;
   let undoRecentTimer = null;
 
+  // 自定义 5 列货币选择弹层状态机
+  const pickerState = {
+    open: false,
+    mode: 'source', // 'source' | 'target'
+    query: '',
+    activeIndex: -1,
+    visibleCodes: [],
+    optionEls: [],
+    triggerEl: null,
+    isComposing: false,
+    lastCompositionEndAt: 0,
+    lastPointerX: null,
+    lastPointerY: null
+  };
+
   // ---------- 轻提示（CLS=0） ----------
   function showToast(message, variant, durationMs) {
     const el = $('fxToast');
@@ -65,6 +82,52 @@
     if (!el) return;
     el.textContent = symbol;
     el.dataset.symLen = FXC.symLenTier(symbol);
+  }
+
+  function createSvgEl(tag, attrs) {
+    const el = document.createElementNS(SVG_NS, tag);
+    if (attrs) {
+      const keys = Object.keys(attrs);
+      for (let i = 0; i < keys.length; i++) {
+        el.setAttribute(keys[i], attrs[keys[i]]);
+      }
+    }
+    return el;
+  }
+
+  function createGlobeSvg() {
+    const svg = createSvgEl('svg', {
+      class: 'fx-ico-globe',
+      viewBox: '0 0 16 16',
+      width: '14',
+      height: '14',
+      fill: 'none',
+      stroke: 'currentColor',
+      'stroke-width': '1.45',
+      'stroke-linecap': 'round',
+      'stroke-linejoin': 'round',
+      'aria-hidden': 'true'
+    });
+    svg.appendChild(createSvgEl('circle', { cx: '8', cy: '8', r: '6' }));
+    svg.appendChild(createSvgEl('path', { d: 'M2 8h12' }));
+    svg.appendChild(createSvgEl('ellipse', { cx: '8', cy: '8', rx: '2.6', ry: '6' }));
+    return svg;
+  }
+
+  function createCheckSvg() {
+    const svg = createSvgEl('svg', {
+      viewBox: '0 0 16 16',
+      width: '14',
+      height: '14',
+      fill: 'none',
+      stroke: 'currentColor',
+      'stroke-width': '2.1',
+      'stroke-linecap': 'round',
+      'stroke-linejoin': 'round',
+      'aria-hidden': 'true'
+    });
+    svg.appendChild(createSvgEl('path', { d: 'M3.2 8.4l3.1 3.1 6.5-6.8' }));
+    return svg;
   }
 
   // ---------- 存储同步 ----------
@@ -247,45 +310,364 @@
     }
   }
 
-  // ---------- 渲染各模块 ----------
-  function initSelectors() {
-    // 1. 目标货币下拉框（9 高频置顶 + <optgroup label="更多币种"> 26 种，符号前置 + 国旗）
-    const targetSelect = $('targetCurSelect');
-    targetSelect.textContent = '';
-
-    const prioritySet = new Set(FXC.PRIORITY_TARGET_CODES);
-    for (let i = 0; i < FXC.PRIORITY_TARGET_CODES.length; i++) {
-      const code = FXC.PRIORITY_TARGET_CODES[i];
-      const opt = document.createElement('option');
-      opt.value = code;
-      opt.textContent = FXC.formatCurrencyOption(code);
-      targetSelect.appendChild(opt);
-    }
-
-    const moreGroup = document.createElement('optgroup');
-    moreGroup.label = '更多币种';
-    for (let i = 0; i < FXC.ALL_CURRENCIES.length; i++) {
-      const c = FXC.ALL_CURRENCIES[i];
-      if (prioritySet.has(c.code)) continue;
-      const opt = document.createElement('option');
-      opt.value = c.code;
-      opt.textContent = FXC.formatCurrencyOption(c.code);
-      moreGroup.appendChild(opt);
-    }
-    targetSelect.appendChild(moreGroup);
-
-    // 2. 源币种下拉框（全量 35 种，符号前置 + 国旗）
-    const sourceSelect = $('sourceCurSelect');
-    sourceSelect.textContent = '';
-    for (let i = 0; i < FXC.ALL_CURRENCIES.length; i++) {
-      const c = FXC.ALL_CURRENCIES[i];
-      const opt = document.createElement('option');
-      opt.value = c.code;
-      opt.textContent = FXC.formatCurrencyOption(c.code);
-      sourceSelect.appendChild(opt);
+  // ---------- 自定义 5 列货币选择弹层 (#fxCurrencyPicker) ----------
+  function setTriggerExpanded(activeTrigger, expanded) {
+    const triggers = [$('targetCurBtn'), $('sourceTrigger'), $('quickMoreBtn')];
+    for (let i = 0; i < triggers.length; i++) {
+      const t = triggers[i];
+      if (!t) continue;
+      t.setAttribute('aria-expanded', expanded && t === activeTrigger ? 'true' : 'false');
     }
   }
 
+  function setPickerActiveIndex(idx, shouldScroll) {
+    const searchEl = $('fxPickerSearch');
+    if (pickerState.activeIndex >= 0 && pickerState.optionEls[pickerState.activeIndex]) {
+      pickerState.optionEls[pickerState.activeIndex].classList.remove('is-focused');
+    }
+
+    if (idx < 0 || idx >= pickerState.optionEls.length) {
+      pickerState.activeIndex = -1;
+      if (searchEl) searchEl.removeAttribute('aria-activedescendant');
+      return;
+    }
+
+    pickerState.activeIndex = idx;
+    const targetEl = pickerState.optionEls[idx];
+    targetEl.classList.add('is-focused');
+    if (searchEl) searchEl.setAttribute('aria-activedescendant', targetEl.id);
+    if (shouldScroll && typeof targetEl.scrollIntoView === 'function') {
+      targetEl.scrollIntoView({ block: 'nearest' });
+    }
+  }
+
+  function commitPickerSelection(code) {
+    if (!FXC.isValidCurrency(code)) return;
+    const mode = pickerState.mode;
+    const currentCode = mode === 'target' ? targetCurrency : currency;
+    closeCurrencyPicker({ restoreFocus: true });
+
+    // 幂等重选：静默关闭归还焦点，不写 storage、不新增最近使用、不弹 Toast、不重算
+    if (code === currentCode) return;
+
+    if (mode === 'target') {
+      selectTargetCurrency(code);
+    } else {
+      selectSourceCurrency(code, true);
+    }
+  }
+
+  function createPickerOptionEl(cur, index, isSelected) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'fx-picker-option' + (isSelected ? ' is-selected' : '');
+    btn.setAttribute('role', 'option');
+    btn.id = `fxPickerOpt-${cur.code}`;
+    btn.dataset.code = cur.code;
+    btn.dataset.index = String(index);
+    btn.setAttribute('aria-selected', isSelected ? 'true' : 'false');
+    btn.tabIndex = -1;
+
+    const symEl = document.createElement('span');
+    symEl.className = 'fx-picker-sym';
+    applySymBadge(symEl, cur.symbol);
+
+    const flagEl = FXC.createFlagEl(document, cur.code);
+
+    const codeEl = document.createElement('span');
+    codeEl.className = 'fx-picker-code';
+    codeEl.textContent = cur.code;
+
+    const nameEl = document.createElement('span');
+    nameEl.className = 'fx-picker-name';
+    nameEl.textContent = cur.name;
+
+    const checkEl = document.createElement('span');
+    checkEl.className = 'fx-picker-check';
+    checkEl.setAttribute('aria-hidden', 'true');
+    checkEl.appendChild(createCheckSvg());
+
+    btn.appendChild(symEl);
+    btn.appendChild(flagEl);
+    btn.appendChild(codeEl);
+    btn.appendChild(nameEl);
+    btn.appendChild(checkEl);
+
+    btn.addEventListener('click', () => {
+      commitPickerSelection(cur.code);
+    });
+
+    // 仅指针真实坐标位移才更新高亮游标，防键盘滚动时静止鼠标抢占焦点
+    btn.addEventListener('pointermove', (e) => {
+      if (pickerState.lastPointerX === e.clientX && pickerState.lastPointerY === e.clientY) {
+        return;
+      }
+      pickerState.lastPointerX = e.clientX;
+      pickerState.lastPointerY = e.clientY;
+      setPickerActiveIndex(index, false);
+    });
+
+    return btn;
+  }
+
+  function renderPickerList(opts) {
+    const listEl = $('fxPickerList');
+    const clearBtn = $('fxPickerSearchClear');
+    const searchEl = $('fxPickerSearch');
+    if (!listEl) return;
+
+    const selectedCode = pickerState.mode === 'target' ? targetCurrency : currency;
+    const rawTrimmed = pickerState.query.trim();
+    if (clearBtn) clearBtn.hidden = pickerState.query.length === 0;
+
+    listEl.textContent = '';
+    pickerState.visibleCodes = [];
+    pickerState.optionEls = [];
+    pickerState.activeIndex = -1;
+
+    if (!rawTrimmed) {
+      const groups = FXC.getGroupedCurrencies(pickerState.mode);
+      let selectedIdx = -1;
+
+      for (let g = 0; g < groups.length; g++) {
+        const grp = groups[g];
+        const grpLabel = document.createElement('div');
+        grpLabel.className = 'fx-picker-group-label';
+        grpLabel.setAttribute('role', 'presentation');
+        grpLabel.textContent = grp.label;
+        listEl.appendChild(grpLabel);
+
+        for (let i = 0; i < grp.items.length; i++) {
+          const cur = grp.items[i];
+          const idx = pickerState.visibleCodes.length;
+          const isSelected = cur.code === selectedCode;
+          if (isSelected) selectedIdx = idx;
+
+          const optEl = createPickerOptionEl(cur, idx, isSelected);
+          pickerState.visibleCodes.push(cur.code);
+          pickerState.optionEls.push(optEl);
+          listEl.appendChild(optEl);
+        }
+      }
+
+      const initialIdx = selectedIdx >= 0 ? selectedIdx : (pickerState.optionEls.length > 0 ? 0 : -1);
+      setPickerActiveIndex(initialIdx, Boolean(opts && opts.scrollToSelected));
+      return;
+    }
+
+    const filtered = FXC.filterCurrencies(pickerState.query, pickerState.mode);
+    if (filtered.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'fx-picker-empty';
+
+      const msg = document.createElement('span');
+      msg.textContent = `未找到与「${rawTrimmed}」匹配的货币`;
+
+      const resetBtn = document.createElement('button');
+      resetBtn.type = 'button';
+      resetBtn.id = 'pickerEmptyReset';
+      resetBtn.className = 'fx-picker-empty-reset';
+      resetBtn.textContent = '清空搜索';
+      resetBtn.addEventListener('click', () => {
+        pickerState.query = '';
+        if (searchEl) searchEl.value = '';
+        renderPickerList({ scrollToSelected: true });
+        if (searchEl) searchEl.focus();
+      });
+
+      empty.appendChild(msg);
+      empty.appendChild(resetBtn);
+      listEl.appendChild(empty);
+
+      if (searchEl) searchEl.removeAttribute('aria-activedescendant');
+      return;
+    }
+
+    for (let i = 0; i < filtered.length; i++) {
+      const cur = filtered[i];
+      const isSelected = cur.code === selectedCode;
+      const optEl = createPickerOptionEl(cur, i, isSelected);
+      pickerState.visibleCodes.push(cur.code);
+      pickerState.optionEls.push(optEl);
+      listEl.appendChild(optEl);
+    }
+
+    setPickerActiveIndex(0, true);
+  }
+
+  function openCurrencyPicker(mode, triggerEl) {
+    const normalizedMode = mode === 'target' ? 'target' : 'source';
+    if (pickerState.open && pickerState.triggerEl === triggerEl && pickerState.mode === normalizedMode) {
+      closeCurrencyPicker({ restoreFocus: true });
+      return;
+    }
+
+    const backdrop = $('fxPickerBackdrop');
+    const picker = $('fxCurrencyPicker');
+    const titleEl = $('fxPickerTitle');
+    const searchEl = $('fxPickerSearch');
+    const clearBtn = $('fxPickerSearchClear');
+    if (!backdrop || !picker || !searchEl) return;
+
+    pickerState.open = true;
+    pickerState.mode = normalizedMode;
+    pickerState.query = '';
+    pickerState.triggerEl = triggerEl || null;
+    pickerState.isComposing = false;
+    pickerState.lastPointerX = null;
+    pickerState.lastPointerY = null;
+
+    picker.dataset.mode = normalizedMode;
+    if (titleEl) {
+      titleEl.textContent = normalizedMode === 'target' ? '选择目标货币' : '选择源币种';
+    }
+    searchEl.value = '';
+    if (clearBtn) clearBtn.hidden = true;
+
+    backdrop.hidden = false;
+    picker.hidden = false;
+    setTriggerExpanded(pickerState.triggerEl, true);
+
+    renderPickerList({ scrollToSelected: true });
+    searchEl.focus();
+  }
+
+  function closeCurrencyPicker(options) {
+    if (!pickerState.open) return;
+    const prevTrigger = pickerState.triggerEl;
+
+    pickerState.open = false;
+    pickerState.query = '';
+    pickerState.activeIndex = -1;
+    pickerState.visibleCodes = [];
+    pickerState.optionEls = [];
+    pickerState.triggerEl = null;
+    pickerState.isComposing = false;
+    pickerState.lastPointerX = null;
+    pickerState.lastPointerY = null;
+
+    const backdrop = $('fxPickerBackdrop');
+    const picker = $('fxCurrencyPicker');
+    const searchEl = $('fxPickerSearch');
+    const clearBtn = $('fxPickerSearchClear');
+
+    if (backdrop) backdrop.hidden = true;
+    if (picker) picker.hidden = true;
+    if (searchEl) {
+      searchEl.value = '';
+      searchEl.removeAttribute('aria-activedescendant');
+    }
+    if (clearBtn) clearBtn.hidden = true;
+    setTriggerExpanded(null, false);
+
+    if (options && options.restoreFocus && prevTrigger && typeof prevTrigger.focus === 'function') {
+      prevTrigger.focus();
+    }
+  }
+
+  function getPickerFocusableEls() {
+    const ids = ['fxPickerSearch', 'fxPickerSearchClear', 'pickerEmptyReset', 'fxPickerClose'];
+    const result = [];
+    for (let i = 0; i < ids.length; i++) {
+      const el = $(ids[i]);
+      if (el && !el.hidden && !el.disabled) {
+        result.push(el);
+      }
+    }
+    return result;
+  }
+
+  function handlePickerKeydown(e) {
+    if (!pickerState.open) return;
+
+    // 弹层内焦点陷阱（Tab / Shift+Tab）
+    if (e.key === 'Tab') {
+      const focusables = getPickerFocusableEls();
+      if (focusables.length === 0) return;
+      e.preventDefault();
+      const idx = focusables.indexOf(document.activeElement);
+      let nextIdx;
+      if (e.shiftKey) {
+        nextIdx = idx <= 0 ? focusables.length - 1 : idx - 1;
+      } else {
+        nextIdx = idx < 0 || idx >= focusables.length - 1 ? 0 : idx + 1;
+      }
+      focusables[nextIdx].focus();
+      return;
+    }
+
+    const navKeys = ['Enter', 'Escape', 'ArrowDown', 'ArrowUp', 'Home', 'End'];
+    if (!navKeys.includes(e.key)) return;
+
+    // IME 组合态双重防护
+    if (e.isComposing || pickerState.isComposing || e.keyCode === 229) {
+      return;
+    }
+    if (
+      e.key === 'Enter' &&
+      typeof performance !== 'undefined' &&
+      performance.now() - pickerState.lastCompositionEndAt < 50
+    ) {
+      return;
+    }
+
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      closeCurrencyPicker({ restoreFocus: true });
+      return;
+    }
+
+    const total = pickerState.optionEls.length;
+
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      if (total > 0) {
+        const next = pickerState.activeIndex < 0 ? 0 : (pickerState.activeIndex + 1) % total;
+        setPickerActiveIndex(next, true);
+      }
+      return;
+    }
+
+    if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (total > 0) {
+        const prev = pickerState.activeIndex < 0 ? total - 1 : (pickerState.activeIndex - 1 + total) % total;
+        setPickerActiveIndex(prev, true);
+      }
+      return;
+    }
+
+    if (e.key === 'Home') {
+      e.preventDefault();
+      if (total > 0) setPickerActiveIndex(0, true);
+      return;
+    }
+
+    if (e.key === 'End') {
+      e.preventDefault();
+      if (total > 0) setPickerActiveIndex(total - 1, true);
+      return;
+    }
+
+    if (e.key === 'Enter') {
+      const activeEl = document.activeElement;
+      if (
+        activeEl &&
+        (activeEl.id === 'fxPickerClose' ||
+          activeEl.id === 'fxPickerSearchClear' ||
+          activeEl.id === 'pickerEmptyReset')
+      ) {
+        return;
+      }
+      e.preventDefault();
+      if (pickerState.activeIndex >= 0 && pickerState.visibleCodes[pickerState.activeIndex]) {
+        commitPickerSelection(pickerState.visibleCodes[pickerState.activeIndex]);
+      }
+    }
+  }
+
+  // ---------- 渲染各模块 ----------
   function buildQuickGrid() {
     const grid = $('currencyGrid');
     grid.textContent = '';
@@ -321,24 +703,31 @@
       grid.appendChild(btn);
     }
 
-    // 第 12 格：「+ 全部35 ▾」收口 3×4 满格
+    // 第 12 格：[地球 SVG] [全部 35] [▾] 直拉自定义货币弹层
     const moreBtn = document.createElement('button');
     moreBtn.type = 'button';
+    moreBtn.id = 'quickMoreBtn';
     moreBtn.className = 'fx-quick-more';
-    moreBtn.textContent = '+ 全部35 ▾';
+    moreBtn.setAttribute('aria-haspopup', 'dialog');
+    moreBtn.setAttribute('aria-expanded', 'false');
+    moreBtn.setAttribute('aria-controls', 'fxCurrencyPicker');
     moreBtn.title = '查看或选择全部 35 种货币';
+
+    const labelEl = document.createElement('span');
+    labelEl.className = 'fx-quick-more-label';
+    labelEl.textContent = '全部 35';
+
+    const caretEl = document.createElement('span');
+    caretEl.className = 'fx-quick-more-caret';
+    caretEl.setAttribute('aria-hidden', 'true');
+    caretEl.textContent = '▾';
+
+    moreBtn.appendChild(createGlobeSvg());
+    moreBtn.appendChild(labelEl);
+    moreBtn.appendChild(caretEl);
+
     moreBtn.addEventListener('click', () => {
-      const sel = $('sourceCurSelect');
-      try {
-        sel.focus();
-        if (typeof sel.showPicker === 'function') {
-          sel.showPicker();
-          return;
-        }
-      } catch (e) {
-        // showPicker 不可用时降级到汇率一览 Tab 并聚焦搜索框
-      }
-      switchTab('rates', true);
+      openCurrencyPicker('source', moreBtn);
     });
     grid.appendChild(moreBtn);
   }
@@ -351,8 +740,15 @@
     setFlagSlot($('sourceFlagSlot'), srcCur.code);
     $('sourceCodeText').textContent = srcCur.code;
     $('sourceNameText').textContent = srcCur.name;
-    $('sourceCurSelect').value = srcCur.code;
-    $('targetCurSelect').value = tgtCur.code;
+
+    applySymBadge($('targetSymBadge'), tgtCur.symbol);
+    setFlagSlot($('targetFlagSlot'), tgtCur.code);
+    $('targetCurCode').textContent = tgtCur.code;
+    $('targetCurName').textContent = tgtCur.name;
+    const targetBtn = $('targetCurBtn');
+    if (targetBtn) {
+      targetBtn.title = `目标货币：${tgtCur.symbol} ${tgtCur.code} ${tgtCur.name}（点击切换）`;
+    }
 
     applySymBadge($('resultSymBadge'), tgtCur.symbol);
     setFlagSlot($('resultFlagSlot'), tgtCur.code);
@@ -387,11 +783,20 @@
       rateEl.textContent = `1 ${currency} ≈ ${FXC.fmtRate(oneRate)} ${targetCurrency}`;
     }
 
-    // 同步快捷币种激活态
+    // 同步快捷币种激活态 + 非热门源币种第 12 格高亮指示态
     const quickItems = $('currencyGrid').querySelectorAll('.fx-quick-item');
     for (let i = 0; i < quickItems.length; i++) {
       const item = quickItems[i];
       item.classList.toggle('active', item.dataset.code === currency);
+    }
+
+    const moreBtn = $('quickMoreBtn');
+    if (moreBtn) {
+      const isExtended = !POPULAR_CODE_SET.has(currency);
+      moreBtn.classList.toggle('is-extended-active', isExtended);
+      moreBtn.title = isExtended
+        ? `当前已选：${srcCur.symbol} ${srcCur.code} ${srcCur.name}（点击切换全部 35 种货币）`
+        : '查看或选择全部 35 种货币';
     }
   }
 
@@ -776,6 +1181,9 @@
 
   // ---------- 交互动作 ----------
   function switchTab(tabName, focusSearch) {
+    if (pickerState.open) {
+      closeCurrencyPicker({ restoreFocus: false });
+    }
     const isConvert = tabName === 'convert';
     $('tabConvert').classList.toggle('active', isConvert);
     $('tabConvert').setAttribute('aria-selected', String(isConvert));
@@ -790,7 +1198,7 @@
   }
 
   function selectSourceCurrency(newCode, recordDebounced) {
-    if (!FXC.isValidCurrency(newCode)) return;
+    if (!FXC.isValidCurrency(newCode) || newCode === currency) return;
     const res = FXS.resolveCurrencyCollisionOnSourceChange(newCode, targetCurrency);
     currency = res.source;
     persistLastSelection('popup', true);
@@ -802,7 +1210,7 @@
   }
 
   function selectTargetCurrency(newTarget) {
-    if (!FXC.isValidCurrency(newTarget)) return;
+    if (!FXC.isValidCurrency(newTarget) || newTarget === targetCurrency) return;
     const res = FXS.resolveCurrencyCollisionOnTargetChange(currency, targetCurrency, newTarget);
     currency = res.source;
     targetCurrency = res.target;
@@ -885,13 +1293,47 @@
       renderAll();
     });
 
-    $('sourceCurSelect').addEventListener('change', (e) => {
-      selectSourceCurrency(e.target.value, true);
+    const targetCurBtn = $('targetCurBtn');
+    targetCurBtn.addEventListener('click', () => {
+      openCurrencyPicker('target', targetCurBtn);
     });
 
-    $('targetCurSelect').addEventListener('change', (e) => {
-      selectTargetCurrency(e.target.value);
+    const sourceTrigger = $('sourceTrigger');
+    sourceTrigger.addEventListener('click', () => {
+      openCurrencyPicker('source', sourceTrigger);
     });
+
+    $('fxPickerBackdrop').addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      closeCurrencyPicker({ restoreFocus: true });
+    });
+
+    $('fxPickerClose').addEventListener('click', () => {
+      closeCurrencyPicker({ restoreFocus: true });
+    });
+
+    const pickerSearch = $('fxPickerSearch');
+    pickerSearch.addEventListener('compositionstart', () => {
+      pickerState.isComposing = true;
+    });
+    pickerSearch.addEventListener('compositionend', () => {
+      pickerState.isComposing = false;
+      pickerState.lastCompositionEndAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    });
+    pickerSearch.addEventListener('input', (e) => {
+      pickerState.query = e.target.value;
+      renderPickerList({ scrollToSelected: false });
+    });
+
+    $('fxPickerSearchClear').addEventListener('click', () => {
+      pickerState.query = '';
+      pickerSearch.value = '';
+      renderPickerList({ scrollToSelected: true });
+      pickerSearch.focus();
+    });
+
+    document.addEventListener('keydown', handlePickerKeydown);
 
     $('pageAutoToggle').addEventListener('change', (e) => {
       FXS.safeStorageSet({ [FXS.KEYS.PAGE_AUTO]: Boolean(e.target.checked) });
@@ -985,7 +1427,6 @@
 
   // ---------- 初始化 ----------
   document.addEventListener('DOMContentLoaded', async () => {
-    initSelectors();
     buildQuickGrid();
     bindEvents();
 

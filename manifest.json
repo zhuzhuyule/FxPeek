@@ -1,9 +1,12 @@
 {
   "manifest_version": 3,
   "name": "汇率快捷换算",
-  "version": "1.3.0",
-  "description": "多币种（35种全球主流货币）每日自动汇率同步、高亮前置符号与国旗排版、最近换算缓存、自定义常用价及高精度网页价格识别。",
-  "permissions": ["storage", "alarms"],
+  "version": "1.4.0",
+  "description": "多币种（35种全球主流货币）跟随系统深浅色皮肤、5列严格对齐货币选择器、每日自动汇率同步、最近换算缓存、自定义常用价及高精度网页价格识别。",
+  "permissions": [
+    "storage",
+    "alarms"
+  ],
   "host_permissions": [
     "https://open.er-api.com/*",
     "https://api.frankfurter.dev/*"
@@ -23,14 +26,18 @@
   },
   "content_scripts": [
     {
-      "matches": ["<all_urls>"],
+      "matches": [
+        "<all_urls>"
+      ],
       "js": [
         "shared/currencies.js",
         "shared/storage.js",
         "shared/parser.js",
         "content.js"
       ],
-      "css": ["content.css"],
+      "css": [
+        "content.css"
+      ],
       "run_at": "document_idle"
     }
   ],

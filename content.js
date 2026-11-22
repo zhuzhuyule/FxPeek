@@ -687,13 +687,20 @@
     const curSelect = document.createElement('select');
     curSelect.className = 'fx-cur-select';
     curSelect.setAttribute('aria-label', '选择源币种');
-    for (let i = 0; i < FXC.ALL_CURRENCIES.length; i++) {
-      const c = FXC.ALL_CURRENCIES[i];
-      const opt = document.createElement('option');
-      opt.value = c.code;
-      opt.textContent = FXC.formatCurrencyOption(c.code);
-      if (c.code === activeCode) opt.selected = true;
-      curSelect.appendChild(opt);
+    const sourceGroups = FXC.getGroupedCurrencies('source');
+    for (let g = 0; g < sourceGroups.length; g++) {
+      const grp = sourceGroups[g];
+      const optgroup = document.createElement('optgroup');
+      optgroup.label = grp.label;
+      for (let i = 0; i < grp.items.length; i++) {
+        const c = grp.items[i];
+        const opt = document.createElement('option');
+        opt.value = c.code;
+        opt.textContent = FXC.formatCurrencyOption(c.code);
+        if (c.code === activeCode) opt.selected = true;
+        optgroup.appendChild(opt);
+      }
+      curSelect.appendChild(optgroup);
     }
     curSelect.addEventListener('change', (e) => {
       updateActiveCurrency(e.target.value);

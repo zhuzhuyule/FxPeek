@@ -3,6 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
 <title>汇率快捷换算</title>
 <link rel="stylesheet" href="popup.css">
 </head>
@@ -11,7 +12,7 @@
     <div class="fx-topbar-row1">
       <div class="fx-brand-group">
         <h1 class="fx-title">汇率快捷换算</h1>
-        <span class="fx-version-tag">v1.3</span>
+        <span class="fx-version-tag">v1.4</span>
       </div>
       <div class="fx-topbar-actions">
         <label class="fx-auto-toggle" for="pageAutoToggle" title="开启后在网页价格旁自动展示折算微标">
@@ -35,8 +36,22 @@
 
     <div class="fx-topbar-row2">
       <div class="fx-target-wrap">
-        <label class="fx-target-label" for="targetCurSelect">目标</label>
-        <select id="targetCurSelect" class="fx-target-select" aria-label="默认折算目标货币"></select>
+        <span class="fx-target-label" id="targetCurLabel">目标</span>
+        <button
+          type="button"
+          id="targetCurBtn"
+          class="fx-target-btn"
+          aria-labelledby="targetCurLabel targetCurCode"
+          aria-haspopup="dialog"
+          aria-expanded="false"
+          aria-controls="fxCurrencyPicker"
+        >
+          <span id="targetSymBadge" class="fx-target-sym" data-sym-len="3">CN¥</span>
+          <span id="targetFlagSlot" class="fx-flag-slot"></span>
+          <span id="targetCurCode" class="fx-target-code">CNY</span>
+          <span id="targetCurName" class="fx-target-name">人民币</span>
+          <span class="fx-target-caret" aria-hidden="true">▾</span>
+        </button>
       </div>
       <nav class="fx-seg-tabs" role="tablist" aria-label="功能视图切换">
         <button id="tabConvert" type="button" class="fx-seg-tab active" role="tab" aria-selected="true" aria-controls="viewConvert">快捷换算</button>
@@ -50,19 +65,27 @@
       <div class="fx-focus-group">
         <!-- 源币种聚焦卡片 -->
         <div class="fx-source-card">
-          <div class="fx-source-trigger" id="sourceTrigger">
+          <button
+            type="button"
+            class="fx-source-trigger"
+            id="sourceTrigger"
+            aria-haspopup="dialog"
+            aria-expanded="false"
+            aria-controls="fxCurrencyPicker"
+            aria-label="选择或切换源币种"
+            title="点击切换全部 35 种货币"
+          >
             <span id="sourceSymBadge" class="fx-hero-sym" data-sym-len="1">$</span>
-            <div class="fx-source-meta">
-              <div class="fx-source-top">
+            <span class="fx-source-meta">
+              <span class="fx-source-top">
                 <span id="sourceFlagSlot" class="fx-flag-slot"></span>
                 <span id="sourceCodeText" class="fx-source-code">USD</span>
                 <span class="fx-caret" aria-hidden="true">▾</span>
                 <span id="syncNotice" class="fx-sync-pill" hidden>已同步</span>
-              </div>
-              <div id="sourceNameText" class="fx-source-name">美元</div>
-            </div>
-            <select id="sourceCurSelect" class="fx-source-native-select" aria-label="选择或切换源币种" title="点击切换全部 35 种货币"></select>
-          </div>
+              </span>
+              <span id="sourceNameText" class="fx-source-name">美元</span>
+            </span>
+          </button>
           <input id="amountInput" class="fx-amount-input" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" value="100" aria-label="输入待换算金额" placeholder="0">
         </div>
 
@@ -150,6 +173,49 @@
     <span id="cacheTimeLine" class="fx-cache-time">汇率更新于 —（每日自动更新）</span>
     <span id="footerSource" class="fx-footer-source" title="数据来源：open.er-api 全球多源与 Frankfurter（欧洲央行参考价）">ECB · 多源</span>
   </footer>
+
+  <div id="fxPickerBackdrop" class="fx-picker-backdrop" hidden></div>
+  <div
+    id="fxCurrencyPicker"
+    class="fx-picker"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="fxPickerTitle"
+    data-mode="source"
+    hidden
+  >
+    <div class="fx-picker-head">
+      <span id="fxPickerTitle" class="fx-picker-title">选择源币种</span>
+      <button id="fxPickerClose" type="button" class="fx-picker-close" aria-label="关闭币种选择" title="关闭 (Esc)">×</button>
+    </div>
+
+    <div class="fx-picker-search-wrap">
+      <input
+        id="fxPickerSearch"
+        type="text"
+        class="fx-picker-search"
+        role="combobox"
+        aria-autocomplete="list"
+        aria-expanded="true"
+        aria-controls="fxPickerList"
+        placeholder="搜索符号 / 代码 / 中文名（如 HK$、港币）"
+        autocomplete="off"
+        spellcheck="false"
+        aria-label="筛选货币"
+      >
+      <button id="fxPickerSearchClear" type="button" class="fx-search-clear" aria-label="清除筛选" hidden>✕</button>
+    </div>
+
+    <div class="fx-picker-colhead" aria-hidden="true">
+      <span>符号</span>
+      <span></span>
+      <span>代码</span>
+      <span>币种</span>
+      <span></span>
+    </div>
+
+    <div id="fxPickerList" class="fx-picker-list" role="listbox" tabindex="-1" aria-labelledby="fxPickerTitle"></div>
+  </div>
 
   <div id="fxToast" class="fx-toast" role="status" aria-live="polite" hidden></div>
 

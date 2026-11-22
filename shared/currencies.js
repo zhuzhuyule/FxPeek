@@ -49,7 +49,7 @@
     { code: 'HUF', symbol: 'Ft', symSize: '11px', flag: '🇭🇺', regionCode: 'HU', name: '匈牙利福林', decimals: 2, popular: false, zh: ['匈牙利福林'], zhUnitPostfix: [] }
   ];
 
-  // 11 个高频快捷币种（配合第 12 格「+ 全部35 ▾」组成 3×4 满格矩阵）
+  // 11 个高频快捷币种（配合第 12 格「地球图标 + 全部 35 ▾」组成 3×4 满格矩阵）
   const POPULAR_CODES = ['USD', 'EUR', 'JPY', 'GBP', 'HKD', 'TRY', 'EGP', 'CLP', 'PHP', 'THB', 'CNY'];
 
   // 9 个置顶推荐目标币种
@@ -182,6 +182,106 @@
     return el;
   }
 
+  /**
+   * 返回当前模式下的互斥双分组货币列表（总计 35 项，无重复）
+   * - mode === "target": 推荐目标 (9) + 更多货币 (26, ISO A-Z)
+   * - mode === "source" (默认): 常用货币 (11) + 更多货币 (24, ISO A-Z)
+   */
+  function getGroupedCurrencies(mode) {
+    const isTarget = mode === 'target';
+    const primaryCodes = isTarget ? PRIORITY_TARGET_CODES : POPULAR_CODES;
+    const primarySet = new Set(primaryCodes);
+
+    const primaryItems = [];
+    for (let i = 0; i < primaryCodes.length; i++) {
+      const c = CURRENCY_DICT[primaryCodes[i]];
+      if (c) primaryItems.push(c);
+    }
+
+    const moreItems = [];
+    for (let i = 0; i < ALL_CURRENCIES.length; i++) {
+      const c = ALL_CURRENCIES[i];
+      if (!primarySet.has(c.code)) moreItems.push(c);
+    }
+    moreItems.sort((a, b) => (a.code < b.code ? -1 : (a.code > b.code ? 1 : 0)));
+
+    return [
+      {
+        key: isTarget ? 'recommended' : 'popular',
+        label: isTarget
+          ? `推荐目标 (${primaryItems.length})`
+          : `常用货币 (${primaryItems.length})`,
+        items: primaryItems
+      },
+      {
+        key: 'more',
+        label: `更多货币 (${moreItems.length})`,
+        items: moreItems
+      }
+    ];
+  }
+
+  /**
+   * 6 档确定性相关性权重过滤（同档按当前 mode 默认展开序决胜）
+   * rank 0: code === q
+   * rank 1: symbol === q
+   * rank 2: name === q || zhList.includes(q)
+   * rank 3: code.startsWith(q) || symbol.startsWith(q)
+   * rank 4: name.startsWith(q) || zhList.some(z => z.startsWith(q))
+   * rank 5: 任一字段 includes(q)
+   */
+  function filterCurrencies(rawQuery, mode) {
+    const groups = getGroupedCurrencies(mode);
+    const ordered = [];
+    for (let g = 0; g < groups.length; g++) {
+      const items = groups[g].items;
+      for (let i = 0; i < items.length; i++) {
+        ordered.push(items[i]);
+      }
+    }
+
+    const q = String(rawQuery == null ? '' : rawQuery).trim().toLowerCase();
+    if (!q) return ordered;
+
+    const scored = [];
+    for (let i = 0; i < ordered.length; i++) {
+      const c = ordered[i];
+      const code = c.code.toLowerCase();
+      const sym = c.symbol.toLowerCase();
+      const name = c.name.toLowerCase();
+      const zhList = Array.isArray(c.zh)
+        ? c.zh.map((z) => String(z).toLowerCase())
+        : [];
+
+      let rank = -1;
+      if (code === q) {
+        rank = 0;
+      } else if (sym === q) {
+        rank = 1;
+      } else if (name === q || zhList.includes(q)) {
+        rank = 2;
+      } else if (code.startsWith(q) || sym.startsWith(q)) {
+        rank = 3;
+      } else if (name.startsWith(q) || zhList.some((z) => z.startsWith(q))) {
+        rank = 4;
+      } else if (
+        code.includes(q) ||
+        sym.includes(q) ||
+        name.includes(q) ||
+        zhList.some((z) => z.includes(q))
+      ) {
+        rank = 5;
+      }
+
+      if (rank >= 0) {
+        scored.push({ item: c, rank, order: i });
+      }
+    }
+
+    scored.sort((a, b) => (a.rank !== b.rank ? a.rank - b.rank : a.order - b.order));
+    return scored.map((entry) => entry.item);
+  }
+
   function formatCurrencyOption(code) {
     const c = findCurrency(code);
     return `${c.symbol} ${c.flag} ${c.code} ${c.name}`;
@@ -234,6 +334,8 @@
     symLenTier,
     shouldUseRegionBadge,
     createFlagEl,
+    getGroupedCurrencies,
+    filterCurrencies,
     formatCurrencyOption,
     getExchangeRate,
     convertAmount,

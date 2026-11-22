@@ -1,4 +1,4 @@
-/* fx-converter-extension v1.3.0 — 明皮强隔离样式契约（UX §6） */
+/* fx-converter-extension v1.4.0 — 跟随系统深/浅色双主题强隔离样式契约（UX §1.5） */
 
 .fx-flag {
   display: inline-flex !important;
@@ -242,6 +242,7 @@
 }
 
 .fx-cur-select {
+  color-scheme: light !important;
   width: 100% !important;
   height: 26px !important;
   font-size: 11.5px !important;
@@ -258,6 +259,12 @@
 .fx-cur-select:focus {
   border-color: #0F766E !important;
   box-shadow: 0 0 0 2px rgba(15, 118, 110, 0.14) !important;
+}
+
+.fx-cur-select option,
+.fx-cur-select optgroup {
+  background-color: #FFFFFF !important;
+  color: #0F172A !important;
 }
 
 /* 结果主盒 */
@@ -350,4 +357,155 @@
   background: #0F766E !important;
   color: #FFFFFF !important;
   border-color: #0F766E !important;
+}
+
+/* v1.4.0 深色主题全量 !important 强隔离契约 */
+@media (prefers-color-scheme: dark) {
+  .fx-flag.fx-flag-region {
+    background: #1C2632 !important;
+    border: 1px solid #334155 !important;
+    color: #CBD5E1 !important;
+  }
+
+  .fx-badge {
+    color: #2DD4BF !important;
+    background: #0F2928 !important;
+    border: 1px solid #1E5A56 !important;
+  }
+
+  .fx-badge:hover {
+    background: #133B3A !important;
+    border-color: #2DD4BF !important;
+  }
+
+  .fx-badge-approx {
+    color: #94A3B8 !important;
+  }
+
+  .fx-badge:hover .fx-badge-approx {
+    color: #CBD5E1 !important;
+  }
+
+  .fx-badge-sym {
+    color: #5EEAD4 !important;
+  }
+
+  .fx-badge-val {
+    color: #2DD4BF !important;
+  }
+
+  .fx-card {
+    color-scheme: dark !important;
+    background: #141C24 !important;
+    color: #F1F5F9 !important;
+    border: 1px solid #2A3646 !important;
+    box-shadow: 0 12px 32px -4px rgba(0, 0, 0, 0.56), 0 4px 12px -2px rgba(0, 0, 0, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.04) !important;
+  }
+
+  .fx-card-src-sym {
+    background: #123332 !important;
+    color: #5EEAD4 !important;
+  }
+
+  .fx-card-raw {
+    color: #F1F5F9 !important;
+  }
+
+  .fx-sync-tag {
+    background: #0F2626 !important;
+    border: 1px solid #1E5A56 !important;
+    color: #5EEAD4 !important;
+  }
+
+  .fx-card-close {
+    color: #94A3B8 !important;
+  }
+
+  .fx-card-close:hover {
+    background: #1C2632 !important;
+    color: #F1F5F9 !important;
+  }
+
+  .fx-cur-switch-btn {
+    border: 1px solid #334155 !important;
+    background: #1C2632 !important;
+    color: #CBD5E1 !important;
+  }
+
+  .fx-cur-switch-btn:hover {
+    background: #123332 !important;
+    border-color: #1E5A56 !important;
+    color: #5EEAD4 !important;
+  }
+
+  .fx-cur-switch-btn.active {
+    background: #2DD4BF !important;
+    border-color: #2DD4BF !important;
+    color: #042F2E !important;
+  }
+
+  .fx-cur-select {
+    color-scheme: dark !important;
+    color: #F1F5F9 !important;
+    background: #1C2632 !important;
+    border: 1px solid #334155 !important;
+  }
+
+  .fx-cur-select:hover {
+    border-color: #475569 !important;
+  }
+
+  .fx-cur-select:focus {
+    border-color: #2DD4BF !important;
+    box-shadow: 0 0 0 2px rgba(45, 212, 191, 0.22) !important;
+  }
+
+  .fx-cur-select option,
+  .fx-cur-select optgroup {
+    background-color: #1C2632 !important;
+    color: #F1F5F9 !important;
+  }
+
+  .fx-card-main-box {
+    background: #0F2626 !important;
+    border: 1px solid #1E5A56 !important;
+  }
+
+  .fx-card-tgt-sym {
+    background: #164442 !important;
+    color: #5EEAD4 !important;
+  }
+
+  .fx-card-main-val {
+    color: #2DD4BF !important;
+  }
+
+  .fx-card-sub {
+    color: #94A3B8 !important;
+  }
+
+  .fx-card-actions {
+    border-top: 1px solid #24303F !important;
+  }
+
+  .fx-card-hint {
+    color: #8B9BB0 !important;
+  }
+
+  .fx-copy-btn {
+    border: 1px solid #1E5A56 !important;
+    background: #123332 !important;
+    color: #5EEAD4 !important;
+  }
+
+  .fx-copy-btn:hover {
+    background: #164442 !important;
+    border-color: #2DD4BF !important;
+  }
+
+  .fx-copy-btn.copied {
+    background: #2DD4BF !important;
+    color: #042F2E !important;
+    border-color: #2DD4BF !important;
+  }
 }
