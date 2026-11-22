@@ -1,12 +1,16 @@
 {
   "manifest_version": 3,
   "name": "汇率快捷换算",
-  "version": "1.2.0",
-  "description": "多币种（美元、欧元、日元、英镑、埃及镑、智利比索等）实时换算、智能羊角符判定、划选就地折算与快捷输入区同步。",
-  "permissions": ["storage"],
+  "version": "1.3.0",
+  "description": "多币种（35种全球主流货币）每日自动汇率同步、高亮前置符号与国旗排版、最近换算缓存、自定义常用价及高精度网页价格识别。",
+  "permissions": ["storage", "alarms"],
   "host_permissions": [
+    "https://open.er-api.com/*",
     "https://api.frankfurter.dev/*"
   ],
+  "background": {
+    "service_worker": "background.js"
+  },
   "action": {
     "default_popup": "popup.html",
     "default_title": "汇率快捷换算",
@@ -20,7 +24,12 @@
   "content_scripts": [
     {
       "matches": ["<all_urls>"],
-      "js": ["content.js"],
+      "js": [
+        "shared/currencies.js",
+        "shared/storage.js",
+        "shared/parser.js",
+        "content.js"
+      ],
       "css": ["content.css"],
       "run_at": "document_idle"
     }
