@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>汇率快捷换算</title>
+<link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <header>
+    <div class="header-title">
+      <h1>汇率快捷换算</h1>
+      <span class="version-tag">v1.2</span>
+    </div>
+    <button id="refreshBtn" title="刷新最新汇率">↻</button>
+  </header>
+
+  <p id="statusLine" class="status">正在拉取最新汇率…</p>
+
+  <div class="config-panel">
+    <div class="config-row">
+      <label class="config-label" for="targetCurSelect">默认折算目标：</label>
+      <select id="targetCurSelect" class="config-select"></select>
+    </div>
+    <label class="page-auto">
+      <input type="checkbox" id="pageAutoToggle">
+      <span>页面自动识别价格（在网页价格旁展示折算）</span>
+    </label>
+    <p class="page-hint">在网页划选任意价格或纯数字，自动就地弹出折算卡片并同步至下方输入区。</p>
+  </div>
+
+  <nav class="tabs">
+    <button id="tabConvert" class="tab active">快捷换算</button>
+    <button id="tabRates" class="tab">汇率一览</button>
+  </nav>
+
+  <section id="viewConvert">
+    <div class="input-header">
+      <label class="amount-label" for="amountInput">金额与源币种</label>
+      <span id="syncNotice" class="sync-notice" style="display:none;">已同步网页选区</span>
+    </div>
+    <div class="amount-row">
+      <input id="amountInput" type="number" inputmode="decimal" min="0" step="any" value="100">
+      <select id="sourceCurSelect" class="source-cur-select" title="选择或切换源币种"></select>
+    </div>
+
+    <!-- 常用币种快捷胶囊 -->
+    <div id="currencyPills" class="pills"></div>
+
+    <div class="result">
+      <span id="resultLabel" class="result-label">折算结果（约合人民币）</span>
+      <span id="resultValue" class="result-value">—</span>
+    </div>
+
+    <p id="rateLine" class="rate-line">—</p>
+
+    <div class="chips-label">常用金额</div>
+    <div id="amountChips" class="chips"></div>
+  </section>
+
+  <section id="viewRates" hidden>
+    <div class="rates-filter-row">
+      <input id="ratesSearchInput" type="text" placeholder="搜索币种代码/名称（如 JPY、日元、比索）" class="rates-search">
+    </div>
+    <ul id="ratesList" class="rates-list"></ul>
+    <p class="hint">以所选折算目标为基准，按欧洲央行及多源参考汇率换算。</p>
+  </section>
+
+  <footer>
+    <div id="cacheTimeLine" class="cache-time">汇率更新于：—</div>
+    <div class="footer-source">数据来源：Frankfurter（欧洲央行参考价）与全球多源汇率表</div>
+  </footer>
+
+  <script src="popup.js"></script>
+</body>
+</html>
