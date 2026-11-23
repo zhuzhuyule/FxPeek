@@ -7,10 +7,22 @@
 
   const SVG_NS = 'http://www.w3.org/2000/svg';
 
-  // ---------- v1.5.1 首帧零闪烁弹窗尺寸同步与拖拽状态 ----------
+  // ---------- v1.6.0 首帧模式判定（popup | window）与零闪烁 v2 尺寸迁移 ----------
+  const POPOUT_CHANNEL_NAME = 'fx-converter-popout';
+  const viewMode = (() => {
+    try {
+      return new URLSearchParams(window.location.search).get('mode') === 'window' ? 'window' : 'popup';
+    } catch (_) {
+      return 'popup';
+    }
+  })();
+  const isWindowMode = viewMode === 'window';
+  document.documentElement.dataset.viewMode = viewMode;
+
+  let isDomReady = false;
   let isExtensionPopup = false;
   try {
-    if (typeof chrome !== 'undefined' && chrome.extension && typeof chrome.extension.getViews === 'function') {
+    if (!isWindowMode && typeof chrome !== 'undefined' && chrome.extension && typeof chrome.extension.getViews === 'function') {
       isExtensionPopup = chrome.extension.getViews({ type: 'popup' }).includes(window);
     }
   } catch (_) {
@@ -22,6 +34,7 @@
     height: FXS.DEFAULT_POPUP_HEIGHT,
     hasSavedSize: false,
     userAdjusted: false,
+    draggedDuringSession: false,
     dragging: false,
     dir: null,
     pointerId: null,
@@ -39,53 +52,81 @@
     return Number.isFinite(Number(raw.width)) && Number.isFinite(Number(raw.height));
   }
 
+  function makePopupSizeRecord(size, userAdjusted) {
+    const clean = FXS.sanitizePopupSize(size);
+    return {
+      width: clean.width,
+      height: clean.height,
+      v: FXS.POPUP_SIZE_SCHEMA_VERSION,
+      userAdjusted: Boolean(userAdjusted)
+    };
+  }
+
   function readLocalPopupSize() {
+    if (isWindowMode) return null;
     try {
       const str = window.localStorage.getItem(FXS.KEYS.POPUP_SIZE);
       if (!str) return null;
       const parsed = JSON.parse(str);
       if (!isRawPopupSizeValid(parsed)) return null;
-      return FXS.sanitizePopupSize(parsed);
+      return FXS.resolveMigratedPopupSize(parsed);
     } catch (_) {
       return null;
     }
   }
 
-  function writeLocalPopupSize(size) {
+  function writeLocalPopupSize(size, userAdjusted) {
+    if (isWindowMode) return;
     try {
-      const clean = FXS.sanitizePopupSize(size);
-      window.localStorage.setItem(FXS.KEYS.POPUP_SIZE, JSON.stringify(clean));
+      const adjusted = userAdjusted !== undefined ? Boolean(userAdjusted) : Boolean(size && size.userAdjusted);
+      const record = makePopupSizeRecord(size, adjusted);
+      window.localStorage.setItem(FXS.KEYS.POPUP_SIZE, JSON.stringify(record));
     } catch (_) {
       // ignore localStorage restriction
     }
   }
 
+  function getCurrentWidthBand() {
+    if (document.body && document.body.dataset.popupWBand) {
+      return document.body.dataset.popupWBand;
+    }
+    const { vw } = getPopupViewportSize();
+    return vw <= 419 ? 'compact' : 'wide';
+  }
+
   function syncBodySizeBands(width, height) {
-    if (!document.body) return;
-    document.body.dataset.popupWBand = width <= 419 ? 'compact' : 'wide';
+    if (!document.body) return false;
+    const prevWBand = document.body.dataset.popupWBand || '';
+    const nextWBand = width <= 419 ? 'compact' : 'wide';
+    document.body.dataset.popupWBand = nextWBand;
     if (height <= 500) {
       document.body.dataset.popupHBand = 'short';
-    } else if (height >= 580) {
+    } else if (height >= 584) {
       document.body.dataset.popupHBand = 'xtall';
     } else if (height >= 556) {
       document.body.dataset.popupHBand = 'tall';
     } else {
       document.body.dataset.popupHBand = 'normal';
     }
+    return prevWBand !== '' && prevWBand !== nextWBand;
   }
 
   function applyPopupSize(width, height) {
+    if (isWindowMode) return null;
     const clean = FXS.sanitizePopupSize({ width, height });
     resizeState.width = clean.width;
     resizeState.height = clean.height;
     document.documentElement.style.setProperty('--fx-popup-w', `${clean.width}px`);
     document.documentElement.style.setProperty('--fx-popup-h', `${clean.height}px`);
-    syncBodySizeBands(clean.width, clean.height);
+    const wBandChanged = syncBodySizeBands(clean.width, clean.height);
+    if (wBandChanged && isDomReady && !amountsExpanded) {
+      renderCommonAmounts();
+    }
     return clean;
   }
 
   function syncStandaloneTestViewportIfNeeded() {
-    if (isExtensionPopup || resizeState.hasSavedSize || resizeState.userAdjusted) return;
+    if (isWindowMode || isExtensionPopup || resizeState.hasSavedSize || resizeState.draggedDuringSession) return;
     const vw = Math.round(window.innerWidth || 0);
     const vh = Math.round(window.innerHeight || 0);
     if (vw >= 360 && vw <= FXS.MAX_POPUP_WIDTH && vh >= 420 && vh <= FXS.MAX_POPUP_HEIGHT) {
@@ -96,6 +137,12 @@
   }
 
   function getPopupViewportSize() {
+    if (isWindowMode) {
+      return {
+        vw: window.innerWidth || document.documentElement.clientWidth || 520,
+        vh: window.innerHeight || document.documentElement.clientHeight || 760
+      };
+    }
     const docW = document.documentElement.clientWidth || resizeState.width || FXS.DEFAULT_POPUP_WIDTH;
     const docH = document.documentElement.clientHeight || resizeState.height || FXS.DEFAULT_POPUP_HEIGHT;
     const winW = window.innerWidth || docW;
@@ -106,14 +153,20 @@
     };
   }
 
-  // DOMContentLoaded 之前立即同步注入尺寸变量，杜绝首帧闪烁
-  const initialLocalPopupSize = readLocalPopupSize();
-  if (initialLocalPopupSize) {
-    resizeState.hasSavedSize = true;
-    applyPopupSize(initialLocalPopupSize.width, initialLocalPopupSize.height);
-  } else {
-    applyPopupSize(FXS.DEFAULT_POPUP_WIDTH, FXS.DEFAULT_POPUP_HEIGHT);
-    syncStandaloneTestViewportIfNeeded();
+  // DOMContentLoaded 之前立即同步注入尺寸变量（仅 popup 模式），杜绝首帧闪烁
+  const initialLocalPopupSize = !isWindowMode ? readLocalPopupSize() : null;
+  if (!isWindowMode) {
+    if (initialLocalPopupSize) {
+      resizeState.hasSavedSize = true;
+      resizeState.userAdjusted = initialLocalPopupSize.userAdjusted;
+      applyPopupSize(initialLocalPopupSize.width, initialLocalPopupSize.height);
+      if (initialLocalPopupSize.migrated) {
+        writeLocalPopupSize(initialLocalPopupSize, initialLocalPopupSize.userAdjusted);
+      }
+    } else {
+      applyPopupSize(FXS.DEFAULT_POPUP_WIDTH, FXS.DEFAULT_POPUP_HEIGHT);
+      syncStandaloneTestViewportIfNeeded();
+    }
   }
 
   // ---------- 核心运行时状态 ----------
@@ -132,10 +185,23 @@
   let quickRows = FXS.DEFAULT_QUICK_ROWS;
   let popularOrder = FXC.DEFAULT_POPULAR_ORDER.slice();
 
+  // v1.6.0 模块 A：2+1 第三参考币种（偏好落盘与展示派生解耦）
+  let thirdRefEnabled = true;
+  let preferredThirdCurrency = FXS.DEFAULT_THIRD_REF_CURRENCY;
+  let effectiveThirdCurrency = 'EUR';
+  let isThirdAutoFallback = false;
+
   let recentHistory = [];
   let customAmounts = FXC.DEFAULT_COMMON_AMOUNTS.slice();
+  let amountsExpanded = false;
   let isAddingAmount = false;
   let ratesSearchKeyword = '';
+
+  // v1.6.0 模块 C/D 动效与独立小窗状态
+  let swapAnimTimer = null;
+  let isPoppingOut = false;
+  let popoutChannel = null;
+  let windowResizeRaf = 0;
 
   // 刷新状态机：idle | loading | cooldown | error
   let refreshState = 'idle';
@@ -152,12 +218,13 @@
   // Toast & 复制反馈 & 同步提示
   let toastTimer = null;
   let copyTimer = null;
+  let thirdCopyTimer = null;
   let syncNoticeTimer = null;
 
   // 选币弹层状态机 (#fxCurrencyPicker)
   const pickerState = {
     open: false,
-    mode: 'source', // 'source' | 'target'
+    mode: 'source', // 'source' | 'target' | 'third'
     triggerEl: null,
     query: '',
     activeIndex: -1,
@@ -436,8 +503,10 @@
 
   // ---------- 存储同步 ----------
   function persistLastSelection(source, syncConsumed) {
-    if (typeof amount !== 'number' || !Number.isFinite(amount) || amount < 0) return;
-    FXS.safeStorageSetWithQuotaGuard({
+    if (typeof amount !== 'number' || !Number.isFinite(amount) || amount < 0) {
+      return Promise.resolve({ ok: false });
+    }
+    return FXS.safeStorageSetWithQuotaGuard({
       [FXS.KEYS.LAST]: {
         amount,
         currency,
@@ -463,6 +532,24 @@
   function persistPopularOrder() {
     FXS.safeStorageSetWithQuotaGuard({
       [FXS.KEYS.POPULAR_ORDER]: popularOrder
+    });
+  }
+
+  function persistThirdRefEnabled() {
+    FXS.safeStorageSetWithQuotaGuard({
+      [FXS.KEYS.THIRD_REF_ENABLED]: thirdRefEnabled
+    });
+  }
+
+  function persistThirdRefCurrency() {
+    FXS.safeStorageSetWithQuotaGuard({
+      [FXS.KEYS.THIRD_REF_CURRENCY]: preferredThirdCurrency
+    });
+  }
+
+  function persistAmountsExpanded() {
+    FXS.safeStorageSetWithQuotaGuard({
+      [FXS.KEYS.AMOUNTS_EXPANDED]: amountsExpanded
     });
   }
 
@@ -509,8 +596,12 @@
   }
 
   function commitRecentRecord(amt, fromCode, toCode) {
-    if (!Number.isFinite(amt) || amt <= 0 || amt > FXS.MAX_AMOUNT) return;
-    if (!fromCode || !toCode || fromCode === toCode) return;
+    if (!Number.isFinite(amt) || amt <= 0 || amt > FXS.MAX_AMOUNT) {
+      return Promise.resolve({ ok: false });
+    }
+    if (!fromCode || !toCode || fromCode === toCode) {
+      return Promise.resolve({ ok: false });
+    }
     clearUndoState();
     recentHistory = FXS.upsertRecentHistory(recentHistory, {
       amount: amt,
@@ -519,8 +610,9 @@
       updatedAt: Date.now()
     });
     pendingHistoryDirty = false;
-    FXS.safeSetRecentHistory(recentHistory);
+    const writePromise = FXS.safeSetRecentHistory(recentHistory);
     renderRecentHistory();
+    return writePromise;
   }
 
   function scheduleInputHistory() {
@@ -555,8 +647,9 @@
       currencyHistoryTimer = null;
     }
     if (pendingHistoryDirty) {
-      commitRecentRecord(amount, currency, targetCurrency);
+      return commitRecentRecord(amount, currency, targetCurrency);
     }
+    return Promise.resolve({ ok: true, skipped: true });
   }
 
   // ---------- 后台通信（每日自然日缓存 + 强制刷新 + FX_GET_HISTORY） ----------
@@ -886,6 +979,85 @@
     valEl.classList.toggle('is-xxlong', len >= 17);
   }
 
+  function applyThirdValueTier(formatted) {
+    const valEl = $('thirdRefValue');
+    if (!valEl) return;
+    const len = String(formatted || '').length;
+    valEl.classList.toggle('is-long', len >= 12 && len <= 15);
+    valEl.classList.toggle('is-xlong', len >= 16);
+  }
+
+  function renderThirdRefRow() {
+    const resolved = FXS.resolveEffectiveThirdCurrency(currency, targetCurrency, preferredThirdCurrency);
+    effectiveThirdCurrency = resolved.effective;
+    isThirdAutoFallback = resolved.isFallback;
+
+    const rowEl = $('thirdRefRow');
+    const restoreBtn = $('thirdRefRestoreBtn');
+    if (restoreBtn) restoreBtn.hidden = thirdRefEnabled;
+    if (!rowEl) return;
+    rowEl.hidden = !thirdRefEnabled;
+    if (!thirdRefEnabled) return;
+
+    const thirdCur = FXC.findCurrency(effectiveThirdCurrency);
+    setFlagSlot($('thirdRefFlagSlot'), thirdCur.code);
+    applySymBadge($('thirdRefSymBadge'), thirdCur.symbol);
+    const codeEl = $('thirdRefCode');
+    if (codeEl) codeEl.textContent = thirdCur.code;
+
+    const triggerEl = $('thirdRefTrigger');
+    if (triggerEl) {
+      triggerEl.title = isThirdAutoFallback
+        ? `第三参考币种：${thirdCur.symbol} ${thirdCur.code} ${thirdCur.name}（自动避重，点击切换）`
+        : `第三参考币种：${thirdCur.symbol} ${thirdCur.code} ${thirdCur.name}（点击切换）`;
+    }
+
+    const fallbackTag = $('thirdRefFallbackTag');
+    if (fallbackTag) {
+      fallbackTag.hidden = !isThirdAutoFallback;
+      if (isThirdAutoFallback) {
+        fallbackTag.title = `偏好币种 ${preferredThirdCurrency} 与源/目标相同，已自动切换为 ${effectiveThirdCurrency}`;
+      } else {
+        fallbackTag.removeAttribute('title');
+      }
+    }
+
+    const valEl = $('thirdRefValue');
+    const copyBtn = $('thirdRefCopyBtn');
+    const isEmpty = amountInputText.trim() === '';
+    if (isEmpty || !Number.isFinite(amount)) {
+      if (valEl) {
+        valEl.textContent = '—';
+        valEl.classList.remove('is-long', 'is-xlong');
+        valEl.removeAttribute('title');
+        delete valEl.dataset.stale;
+      }
+      if (copyBtn) {
+        copyBtn.disabled = true;
+        delete copyBtn.dataset.copyVal;
+      }
+      return;
+    }
+
+    const converted = FXC.convertAmount(rates, amount, currency, effectiveThirdCurrency);
+    const formatted = FXC.fmtAmount(converted, thirdCur.decimals);
+    const isThirdStale = staleCodes.includes(currency) || staleCodes.includes(effectiveThirdCurrency);
+    if (valEl) {
+      valEl.textContent = formatted;
+      valEl.title = `${thirdCur.symbol} ${formatted} ${thirdCur.code}${isThirdStale ? '（使用缓存汇率）' : ''}`;
+      if (isThirdStale) {
+        valEl.dataset.stale = 'true';
+      } else {
+        delete valEl.dataset.stale;
+      }
+      applyThirdValueTier(formatted);
+    }
+    if (copyBtn) {
+      copyBtn.disabled = false;
+      copyBtn.dataset.copyVal = formatted;
+    }
+  }
+
   // ---------- 渲染融合源区输入行 + 目标单行大区间 + 汇率一览目标钮 ----------
   function renderFocusCards() {
     const srcCur = FXC.findCurrency(currency);
@@ -948,6 +1120,12 @@
       rateEl.textContent = `1 ${currency} = ${FXC.fmtRate(oneRate)} ${targetCurrency}` + (isStalePair ? ' · 缓存' : '');
     }
 
+    const swapBtn = $('swapBridgeBtn');
+    if (swapBtn) {
+      swapBtn.title = `点击互换 ${currency} ↔ ${targetCurrency}`;
+    }
+
+    renderThirdRefRow();
     updateQuickGridActiveState();
   }
 
@@ -1841,17 +2019,98 @@
     }
   }
 
-  // ---------- 渲染底部停靠式常用价区 ----------
+  // ---------- 渲染底部停靠式常用价区（折叠微条 + 展开完整管理闭环） ----------
+  function getCollapsedAmountSlotCount() {
+    return getCurrentWidthBand() === 'compact' ? 4 : 5;
+  }
+
+  function applyCommonAmountValue(n) {
+    amount = n;
+    amountInputText = String(n);
+    $('amountInput').value = amountInputText;
+    persistLastSelection('popup', true);
+    if (currency !== targetCurrency) {
+      commitRecentRecord(amount, currency, targetCurrency);
+    }
+    renderFocusCards();
+    renderCommonAmounts();
+  }
+
+  function setAmountsExpanded(nextExpanded, persist, opts) {
+    amountsExpanded = Boolean(nextExpanded);
+    if (!amountsExpanded) {
+      isAddingAmount = false;
+    } else if (opts && opts.startAdding) {
+      isAddingAmount = customAmounts.length < FXS.MAX_CUSTOM_AMOUNTS;
+    }
+    if (persist) {
+      persistAmountsExpanded();
+    }
+    renderCommonAmounts();
+    if (opts && opts.focusToggle) {
+      const btn = $('amountsToggleBtn');
+      if (btn) btn.focus();
+    }
+  }
+
   function renderCommonAmounts(flashVal) {
+    const hubAmounts = $('hubAmounts');
+    const toggleBtn = $('amountsToggleBtn');
+    const strip = $('amountQuickStrip');
     const grid = $('amountChips');
     const resetBtn = $('resetAmountsBtn');
     const defaultSet = new Set(FXC.DEFAULT_COMMON_AMOUNTS);
     const isDefault = FXS.isCustomAmountsDefault(customAmounts);
-
-    if (resetBtn) resetBtn.hidden = isDefault;
-    grid.textContent = '';
-
     const hasInput = amountInputText.trim() !== '' && Number.isFinite(amount);
+
+    if (hubAmounts) hubAmounts.dataset.expanded = String(amountsExpanded);
+    if (toggleBtn) toggleBtn.setAttribute('aria-expanded', String(amountsExpanded));
+    if (resetBtn) resetBtn.hidden = !amountsExpanded || isDefault;
+    if (strip) strip.hidden = amountsExpanded;
+    if (grid) grid.hidden = !amountsExpanded;
+
+    // 折叠态：单行微胶囊条（wide 前 5 项 / compact 前 4 项 / 空数组兜底 + 添加常用价）
+    if (!amountsExpanded) {
+      if (strip) {
+        strip.textContent = '';
+        if (customAmounts.length === 0) {
+          strip.classList.add('is-empty');
+          const emptyBtn = document.createElement('button');
+          emptyBtn.type = 'button';
+          emptyBtn.className = 'fx-amount-empty-add-btn';
+          emptyBtn.textContent = '+ 添加常用价';
+          emptyBtn.title = '展开常用价并添加自定义金额';
+          emptyBtn.addEventListener('click', () => {
+            setAmountsExpanded(true, true, { startAdding: true });
+          });
+          strip.appendChild(emptyBtn);
+        } else {
+          strip.classList.remove('is-empty');
+          const slotCount = getCollapsedAmountSlotCount();
+          const visible = customAmounts.slice(0, slotCount);
+          for (let i = 0; i < visible.length; i++) {
+            const n = visible[i];
+            const isDefaultChip = defaultSet.has(n);
+            const isActive = hasInput && Math.abs(amount - n) < 1e-9;
+
+            const pill = document.createElement('button');
+            pill.type = 'button';
+            pill.className = 'fx-amount-quick-pill' + (isDefaultChip ? '' : ' is-custom') + (isActive ? ' active' : '');
+            pill.dataset.amount = String(n);
+            pill.setAttribute('aria-pressed', isActive ? 'true' : 'false');
+            pill.title = `点击填入 ${n}`;
+            pill.textContent = String(n);
+            pill.addEventListener('click', () => applyCommonAmountValue(n));
+            strip.appendChild(pill);
+          }
+        }
+      }
+      if (grid) grid.textContent = '';
+      return;
+    }
+
+    if (!grid) return;
+    grid.textContent = '';
 
     for (let i = 0; i < customAmounts.length; i++) {
       const n = customAmounts[i];
@@ -1863,6 +2122,7 @@
       chip.dataset.amount = String(n);
       chip.tabIndex = 0;
       chip.setAttribute('role', 'button');
+      chip.setAttribute('aria-pressed', isActive ? 'true' : 'false');
       chip.title = `点击填入 ${n}`;
 
       if (flashVal !== undefined && Math.abs(n - flashVal) < 1e-9) {
@@ -1887,17 +2147,7 @@
         renderCommonAmounts();
       });
 
-      const applyAmount = () => {
-        amount = n;
-        amountInputText = String(n);
-        $('amountInput').value = amountInputText;
-        persistLastSelection('popup', true);
-        if (currency !== targetCurrency) {
-          commitRecentRecord(amount, currency, targetCurrency);
-        }
-        renderFocusCards();
-        renderCommonAmounts();
-      };
+      const applyAmount = () => applyCommonAmountValue(n);
 
       chip.addEventListener('click', applyAmount);
       chip.addEventListener('keydown', (e) => {
@@ -2136,7 +2386,7 @@
 
   // ---------- Autosuggestion 5 列货币选择弹层 (#fxCurrencyPicker) ----------
   function setTriggerExpanded(activeTrigger, expanded) {
-    const triggers = [$('targetCurBtn'), $('ratesTargetBtn'), $('sourceTrigger'), $('quickMoreBtn')];
+    const triggers = [$('targetCurBtn'), $('ratesTargetBtn'), $('sourceTrigger'), $('quickMoreBtn'), $('thirdRefTrigger')];
     for (let i = 0; i < triggers.length; i++) {
       const t = triggers[i];
       if (!t) continue;
@@ -2168,6 +2418,26 @@
   function commitPickerSelection(code) {
     if (!FXC.isValidCurrency(code)) return;
     const mode = pickerState.mode;
+
+    if (mode === 'third') {
+      // 撞车源/目标币种：拒绝选中、弹 warn Toast、保持弹层打开并聚焦搜索框
+      if (code === currency || code === targetCurrency) {
+        showToast('该币种已是当前源或目标币种，请选择其他参照币种', 'warn', 1800);
+        const searchEl = $('fxPickerSearch');
+        if (searchEl) searchEl.focus();
+        return;
+      }
+      closeCurrencyPicker({ restoreFocus: true });
+      // 非避重态幂等重选：静默关闭无写盘；避重态主动点选当前展示币则固化为新偏好并消隐避重徽标
+      if (code === effectiveThirdCurrency && !isThirdAutoFallback) {
+        return;
+      }
+      preferredThirdCurrency = code;
+      persistThirdRefCurrency();
+      renderFocusCards();
+      return;
+    }
+
     const currentCode = mode === 'target' ? targetCurrency : currency;
     closeCurrencyPicker({ restoreFocus: true });
 
@@ -2207,6 +2477,26 @@
     nameEl.className = 'fx-picker-name';
     appendHighlightedText(nameEl, cur.name, highlightQuery);
 
+    let col4El = nameEl;
+    if (pickerState.mode === 'third') {
+      const isSrcConflict = cur.code === currency;
+      const isTgtConflict = cur.code === targetCurrency;
+      if (isSrcConflict || isTgtConflict) {
+        btn.classList.add('is-conflict-disabled');
+        btn.setAttribute('aria-disabled', 'true');
+        const wrap = document.createElement('span');
+        wrap.className = 'fx-picker-name-wrap';
+        const roleTag = document.createElement('span');
+        roleTag.className = 'fx-picker-role-tag';
+        roleTag.textContent = isSrcConflict && isTgtConflict
+          ? '当前源/目标'
+          : (isSrcConflict ? '当前源币' : '当前目标');
+        wrap.appendChild(nameEl);
+        wrap.appendChild(roleTag);
+        col4El = wrap;
+      }
+    }
+
     const checkEl = document.createElement('span');
     checkEl.className = 'fx-picker-check';
     checkEl.setAttribute('aria-hidden', 'true');
@@ -2215,7 +2505,7 @@
     btn.appendChild(symEl);
     btn.appendChild(flagEl);
     btn.appendChild(codeEl);
-    btn.appendChild(nameEl);
+    btn.appendChild(col4El);
     btn.appendChild(checkEl);
 
     btn.addEventListener('click', () => {
@@ -2240,7 +2530,9 @@
     const searchEl = $('fxPickerSearch');
     if (!listEl) return;
 
-    const selectedCode = pickerState.mode === 'target' ? targetCurrency : currency;
+    const selectedCode = pickerState.mode === 'target'
+      ? targetCurrency
+      : (pickerState.mode === 'third' ? effectiveThirdCurrency : currency);
     const rawTrimmed = pickerState.query.trim();
     if (clearBtn) clearBtn.hidden = pickerState.query.length === 0;
 
@@ -2352,7 +2644,7 @@
     closeTrendPopoverImmediate();
     if (sortState.open) closeSortSheet({ restoreFocus: false });
 
-    const normalizedMode = mode === 'target' ? 'target' : 'source';
+    const normalizedMode = (mode === 'target' || mode === 'third') ? mode : 'source';
     if (pickerState.open && pickerState.triggerEl === triggerEl && pickerState.mode === normalizedMode) {
       closeCurrencyPicker({ restoreFocus: true });
       return;
@@ -2372,10 +2664,16 @@
     pickerState.lastPointerY = null;
 
     picker.dataset.mode = normalizedMode;
-    picker.setAttribute('aria-label', normalizedMode === 'target' ? '选择目标货币' : '选择源货币');
-    searchEl.placeholder = normalizedMode === 'target'
-      ? '搜索目标币种（如 CNY、人民币、USD）'
-      : '搜索源币种（如 HK$、港币、JPY）';
+    if (normalizedMode === 'target') {
+      picker.setAttribute('aria-label', '选择目标货币');
+      searchEl.placeholder = '搜索目标币种（如 CNY、人民币、USD）';
+    } else if (normalizedMode === 'third') {
+      picker.setAttribute('aria-label', '选择第三参考货币');
+      searchEl.placeholder = '搜索第三参考币种（如 USD、美元、HKD）';
+    } else {
+      picker.setAttribute('aria-label', '选择源货币');
+      searchEl.placeholder = '搜索源币种（如 HK$、港币、JPY）';
+    }
     searchEl.value = '';
 
     positionCurrencyPicker(triggerEl);
@@ -2821,6 +3119,10 @@
     if (sortState.open) {
       closeSortSheet({ restoreFocus: false });
     }
+    if (tabName !== 'convert' && isAddingAmount) {
+      isAddingAmount = false;
+      renderCommonAmounts();
+    }
 
     const isConvert = tabName === 'convert';
     $('tabConvert').classList.toggle('active', isConvert);
@@ -2863,6 +3165,240 @@
     scheduleCurrencyHistory();
   }
 
+  // ---------- 模块 C：接缝悬浮按钮一键互换（含弹层清理与同币自愈） ----------
+  function handleSwapBridgeClick() {
+    closeRowsPopover();
+    closeTrendPopoverImmediate();
+    if (pickerState.open) {
+      closeCurrencyPicker({ restoreFocus: false });
+    }
+    if (sortState.open) {
+      closeSortSheet({ restoreFocus: false });
+    }
+
+    const swapBtn = $('swapBridgeBtn');
+    if (swapBtn) {
+      swapBtn.classList.add('is-swapping');
+      if (swapAnimTimer) clearTimeout(swapAnimTimer);
+      swapAnimTimer = setTimeout(() => {
+        swapBtn.classList.remove('is-swapping');
+        swapAnimTimer = null;
+      }, 240);
+      if (typeof swapBtn.focus === 'function') {
+        swapBtn.focus();
+      }
+    }
+
+    if (currency === targetCurrency) {
+      // 同币种自愈：保留 targetCurrency 不变，源币种切为 USD（若目标即 USD 则切 CNY）
+      currency = targetCurrency === 'USD' ? 'CNY' : 'USD';
+      persistLastSelection('popup', true);
+      showToast(`源与目标相同，已自动切换源币种为 ${currency}`, '', 1800);
+    } else {
+      const nextSource = targetCurrency;
+      const nextTarget = currency;
+      currency = nextSource;
+      targetCurrency = nextTarget;
+      persistTargetCurrency();
+      persistLastSelection('popup', true);
+    }
+
+    // 重算全部视图（绝不改动 popularOrder，#quickMoreBtn 自动更新扩展态）
+    renderAll();
+
+    const hasValidPositiveAmount =
+      amountInputText.trim() !== '' &&
+      Number.isFinite(amount) &&
+      amount > 0 &&
+      amount <= FXS.MAX_AMOUNT;
+    if (hasValidPositiveAmount && currency !== targetCurrency) {
+      scheduleCurrencyHistory();
+    } else {
+      pendingHistoryDirty = false;
+    }
+  }
+
+  // ---------- 模块 D：零权限独立小窗启动（BroadcastChannel 单例唤醒 + windows.create） ----------
+  function pingExistingPopoutWindow(timeoutMs) {
+    return new Promise((resolve) => {
+      if (typeof BroadcastChannel !== 'function') {
+        resolve(false);
+        return;
+      }
+      let settled = false;
+      let ch = null;
+      let timer = null;
+      const done = (found) => {
+        if (settled) return;
+        settled = true;
+        if (timer) clearTimeout(timer);
+        try {
+          if (ch) ch.close();
+        } catch (_) {
+          // ignore
+        }
+        resolve(found);
+      };
+      try {
+        ch = new BroadcastChannel(POPOUT_CHANNEL_NAME);
+        ch.onmessage = (evt) => {
+          if (evt && evt.data && evt.data.type === 'FX_PONG_WINDOW') {
+            done(true);
+          }
+        };
+        timer = setTimeout(() => done(false), timeoutMs || 80);
+        ch.postMessage({ type: 'FX_PING_WINDOW', ts: Date.now() });
+      } catch (_) {
+        done(false);
+      }
+    });
+  }
+
+  function createChromePopoutWindow(url) {
+    return new Promise((resolve) => {
+      try {
+        if (typeof chrome !== 'undefined' && chrome.windows && typeof chrome.windows.create === 'function') {
+          const maybePromise = chrome.windows.create(
+            { url, type: 'popup', width: 520, height: 760, focused: true },
+            (win) => {
+              if (chrome.runtime && chrome.runtime.lastError) {
+                resolve(false);
+                return;
+              }
+              resolve(Boolean(win));
+            }
+          );
+          if (maybePromise && typeof maybePromise.then === 'function') {
+            maybePromise.then((win) => resolve(Boolean(win))).catch(() => resolve(false));
+          }
+          return;
+        }
+      } catch (_) {
+        // fallback below
+      }
+      resolve(false);
+    });
+  }
+
+  async function handlePopoutWindowClick() {
+    if (isWindowMode || isPoppingOut) return;
+    isPoppingOut = true;
+
+    try {
+      await Promise.all([
+        flushPendingHistory(),
+        persistLastSelection('popup', true)
+      ]);
+    } catch (_) {
+      // 存储写入失败时不阻塞独立窗口弹出
+    }
+
+    const targetUrl =
+      typeof chrome !== 'undefined' && chrome.runtime && typeof chrome.runtime.getURL === 'function'
+        ? chrome.runtime.getURL('popup.html?mode=window')
+        : new URL('popup.html?mode=window', window.location.href).href;
+
+    // 1. 80ms 内 BroadcastChannel 单例唤醒已有独立小窗
+    const wokenExisting = await pingExistingPopoutWindow(80);
+    if (wokenExisting) {
+      try { window.close(); } catch (_) { /* ignore */ }
+      setTimeout(() => { isPoppingOut = false; }, 300);
+      return;
+    }
+
+    // 2. 零权限 chrome.windows.create
+    const createdByChrome = await createChromePopoutWindow(targetUrl);
+    if (createdByChrome) {
+      try { window.close(); } catch (_) { /* ignore */ }
+      setTimeout(() => { isPoppingOut = false; }, 300);
+      return;
+    }
+
+    // 3. 兜底 window.open
+    let fallbackWin = null;
+    try {
+      fallbackWin = window.open(targetUrl, 'fx-converter-window', 'popup=yes,width=520,height=760,resizable=yes');
+    } catch (_) {
+      fallbackWin = null;
+    }
+    if (fallbackWin) {
+      try { window.close(); } catch (_) { /* ignore */ }
+      setTimeout(() => { isPoppingOut = false; }, 300);
+      return;
+    }
+
+    isPoppingOut = false;
+    showToast('独立窗口打开失败，请检查弹窗拦截设置', 'warn', 2200);
+  }
+
+  function focusSelfPopoutWindow() {
+    try {
+      if (
+        typeof chrome !== 'undefined' &&
+        chrome.windows &&
+        typeof chrome.windows.getCurrent === 'function' &&
+        typeof chrome.windows.update === 'function'
+      ) {
+        chrome.windows.getCurrent((win) => {
+          if (chrome.runtime && chrome.runtime.lastError) return;
+          if (win && typeof win.id === 'number') {
+            try {
+              chrome.windows.update(win.id, { focused: true }, () => {
+                void (chrome.runtime && chrome.runtime.lastError);
+              });
+            } catch (_) {
+              // ignore
+            }
+          }
+        });
+        return;
+      }
+    } catch (_) {
+      // ignore
+    }
+    try { window.focus(); } catch (_) { /* ignore */ }
+  }
+
+  function initWindowModeRuntime() {
+    if (!isWindowMode) return;
+    if (typeof BroadcastChannel === 'function') {
+      try {
+        popoutChannel = new BroadcastChannel(POPOUT_CHANNEL_NAME);
+        popoutChannel.onmessage = (evt) => {
+          if (evt && evt.data && evt.data.type === 'FX_PING_WINDOW') {
+            focusSelfPopoutWindow();
+            try {
+              popoutChannel.postMessage({ type: 'FX_PONG_WINDOW', ts: Date.now() });
+            } catch (_) {
+              // ignore
+            }
+          }
+        };
+      } catch (_) {
+        popoutChannel = null;
+      }
+    }
+
+    window.addEventListener('resize', () => {
+      if (windowResizeRaf) return;
+      const run = () => {
+        windowResizeRaf = 0;
+        const w = window.innerWidth || document.documentElement.clientWidth || 520;
+        const h = window.innerHeight || document.documentElement.clientHeight || 760;
+        const wBandChanged = syncBodySizeBands(w, h);
+        if (wBandChanged && !amountsExpanded) {
+          renderCommonAmounts();
+        }
+        repositionOpenOverlays();
+      };
+      if (typeof window.requestAnimationFrame === 'function') {
+        windowResizeRaf = window.requestAnimationFrame(run);
+      } else {
+        run();
+      }
+    });
+  }
+
   // ---------- v1.5.1 五路拖拽缩放（Pointer Events + screenX/screenY）、尺寸胶囊与双击复位 ----------
   function clearResizeHudTimers() {
     if (resizeState.hudFadeTimer) {
@@ -2895,11 +3431,13 @@
     }
   }
 
-  function persistPopupSize(size) {
-    const clean = FXS.sanitizePopupSize(size);
-    writeLocalPopupSize(clean);
-    FXS.safeStorageSetWithQuotaGuard({ [FXS.KEYS.POPUP_SIZE]: clean });
-    return clean;
+  function persistPopupSize(size, userAdjusted) {
+    if (isWindowMode) return null;
+    const adjusted = userAdjusted !== undefined ? Boolean(userAdjusted) : true;
+    const record = makePopupSizeRecord(size, adjusted);
+    writeLocalPopupSize(record, adjusted);
+    FXS.safeStorageSetWithQuotaGuard({ [FXS.KEYS.POPUP_SIZE]: record });
+    return record;
   }
 
   function repositionOpenOverlays() {
@@ -2915,10 +3453,12 @@
   }
 
   function resetPopupSizeToDefault() {
-    resizeState.userAdjusted = true;
+    if (isWindowMode) return;
+    resizeState.userAdjusted = false;
+    resizeState.draggedDuringSession = true;
     resizeState.hasSavedSize = true;
     const clean = applyPopupSize(FXS.DEFAULT_POPUP_WIDTH, FXS.DEFAULT_POPUP_HEIGHT);
-    persistPopupSize(clean);
+    persistPopupSize(clean, false);
     repositionOpenOverlays();
     showResizeHud(`${clean.width} × ${clean.height} · 默认`, 850);
   }
@@ -2964,9 +3504,11 @@
         // ignore
       }
     }
-    const finalSize = persistPopupSize({ width: resizeState.width, height: resizeState.height });
+    const finalSize = persistPopupSize({ width: resizeState.width, height: resizeState.height }, true);
     repositionOpenOverlays();
-    showResizeHud(`${finalSize.width} × ${finalSize.height}`, 450);
+    if (finalSize) {
+      showResizeHud(`${finalSize.width} × ${finalSize.height}`, 450);
+    }
   }
 
   function bindResizeHandles() {
@@ -2996,6 +3538,7 @@
         resizeState.startW = resizeState.width;
         resizeState.startH = resizeState.height;
         resizeState.userAdjusted = true;
+        resizeState.draggedDuringSession = true;
         resizeState.hasSavedSize = true;
 
         document.body.classList.add('fx-resizing');
@@ -3053,9 +3596,10 @@
             const dW = e.key === 'ArrowLeft' ? step : (e.key === 'ArrowRight' ? -step : 0);
             const dH = e.key === 'ArrowDown' ? step : (e.key === 'ArrowUp' ? -step : 0);
             resizeState.userAdjusted = true;
+            resizeState.draggedDuringSession = true;
             resizeState.hasSavedSize = true;
             const clean = applyPopupSize(resizeState.width + dW, resizeState.height + dH);
-            persistPopupSize(clean);
+            persistPopupSize(clean, true);
             repositionOpenOverlays();
             showResizeHud(`${clean.width} × ${clean.height}`, 650);
           }
@@ -3084,7 +3628,9 @@
   }
 
   function bindEvents() {
-    bindResizeHandles();
+    if (!isWindowMode) {
+      bindResizeHandles();
+    }
     const amountInput = $('amountInput');
 
     amountInput.addEventListener('keydown', (e) => {
@@ -3312,6 +3858,77 @@
 
     $('refreshBtn').addEventListener('click', handleForceRefreshClick);
 
+    const popoutBtn = $('popoutWindowBtn');
+    if (popoutBtn && !isWindowMode) {
+      popoutBtn.addEventListener('click', handlePopoutWindowClick);
+    }
+
+    const amountsToggleBtn = $('amountsToggleBtn');
+    if (amountsToggleBtn) {
+      amountsToggleBtn.addEventListener('click', () => {
+        setAmountsExpanded(!amountsExpanded, true, { focusToggle: true });
+      });
+    }
+
+    const swapBtn = $('swapBridgeBtn');
+    if (swapBtn) {
+      swapBtn.addEventListener('click', handleSwapBridgeClick);
+    }
+
+    const thirdRefTrigger = $('thirdRefTrigger');
+    if (thirdRefTrigger) {
+      thirdRefTrigger.addEventListener('click', () => {
+        openCurrencyPicker('third', thirdRefTrigger);
+      });
+    }
+
+    const thirdRefCopyBtn = $('thirdRefCopyBtn');
+    if (thirdRefCopyBtn) {
+      thirdRefCopyBtn.addEventListener('click', () => {
+        const copyVal = thirdRefCopyBtn.dataset.copyVal;
+        if (!copyVal || thirdRefCopyBtn.disabled) return;
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(copyVal).then(() => {
+            thirdRefCopyBtn.classList.add('is-copied');
+            if (thirdCopyTimer) clearTimeout(thirdCopyTimer);
+            thirdCopyTimer = setTimeout(() => {
+              thirdRefCopyBtn.classList.remove('is-copied');
+              thirdCopyTimer = null;
+            }, 1500);
+          }).catch(() => {
+            showToast('复制失败，请手动选中复制', 'warn', 1800);
+          });
+        } else {
+          showToast('复制失败，请手动选中复制', 'warn', 1800);
+        }
+      });
+    }
+
+    const thirdRefToggleBtn = $('thirdRefToggleBtn');
+    if (thirdRefToggleBtn) {
+      thirdRefToggleBtn.addEventListener('click', () => {
+        if (pickerState.open && pickerState.mode === 'third') {
+          closeCurrencyPicker({ restoreFocus: false });
+        }
+        thirdRefEnabled = false;
+        persistThirdRefEnabled();
+        renderFocusCards();
+        const restoreBtn = $('thirdRefRestoreBtn');
+        if (restoreBtn) restoreBtn.focus();
+      });
+    }
+
+    const thirdRefRestoreBtn = $('thirdRefRestoreBtn');
+    if (thirdRefRestoreBtn) {
+      thirdRefRestoreBtn.addEventListener('click', () => {
+        thirdRefEnabled = true;
+        persistThirdRefEnabled();
+        renderFocusCards();
+        const trigger = $('thirdRefTrigger');
+        if (trigger) trigger.focus();
+      });
+    }
+
     $('tabConvert').addEventListener('click', () => switchTab('convert', false));
     $('tabRates').addEventListener('click', () => switchTab('rates', false));
 
@@ -3371,16 +3988,125 @@
         flushPendingHistory();
       }
     });
-    window.addEventListener('pagehide', flushPendingHistory);
+    window.addEventListener('pagehide', () => {
+      flushPendingHistory();
+      if (popoutChannel) {
+        try { popoutChannel.close(); } catch (_) { /* ignore */ }
+        popoutChannel = null;
+      }
+    });
 
-    // 实时响应后台 fx-cache 更新 -> 列表重算 + 300ms 微闪
+    // 跨窗单向只读同步（绝不反向写盘以防乒乓死循环；window 模式完全忽略 fx-popup-size）
     if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.onChanged) {
       chrome.storage.onChanged.addListener((changes, area) => {
-        if (area !== 'local') return;
+        if (area !== 'local' || !changes) return;
+        let needRenderAll = false;
+        let needFocus = false;
+        let needAmounts = false;
+        let needRecent = false;
+        let needGrid = false;
+        let flashRecent = false;
+
         if (changes[FXS.KEYS.CACHE] && changes[FXS.KEYS.CACHE].newValue) {
           if (applyCacheObject(changes[FXS.KEYS.CACHE].newValue, 'live')) {
-            renderAll({ flashRecentRates: true });
+            needRenderAll = true;
+            flashRecent = true;
           }
+        }
+
+        if (changes[FXS.KEYS.TARGET]) {
+          const nextTgt = changes[FXS.KEYS.TARGET].newValue;
+          if (FXC.isValidCurrency(nextTgt) && nextTgt !== targetCurrency) {
+            targetCurrency = nextTgt;
+            needRenderAll = true;
+          }
+        }
+
+        if (changes[FXS.KEYS.THIRD_REF_ENABLED]) {
+          const nextEnabled = FXS.resolveThirdRefEnabled(changes[FXS.KEYS.THIRD_REF_ENABLED].newValue);
+          if (nextEnabled !== thirdRefEnabled) {
+            thirdRefEnabled = nextEnabled;
+            needFocus = true;
+          }
+        }
+
+        if (changes[FXS.KEYS.THIRD_REF_CURRENCY]) {
+          const nextThird = FXS.resolveThirdRefCurrency(changes[FXS.KEYS.THIRD_REF_CURRENCY].newValue);
+          if (nextThird !== preferredThirdCurrency) {
+            preferredThirdCurrency = nextThird;
+            needFocus = true;
+          }
+        }
+
+        if (changes[FXS.KEYS.AMOUNTS_EXPANDED]) {
+          const nextExp = FXS.resolveAmountsExpanded(changes[FXS.KEYS.AMOUNTS_EXPANDED].newValue);
+          if (nextExp !== amountsExpanded) {
+            amountsExpanded = nextExp;
+            if (!nextExp) isAddingAmount = false;
+            needAmounts = true;
+          }
+        }
+
+        if (changes[FXS.KEYS.CUSTOM_AMOUNTS]) {
+          customAmounts = FXS.resolveCustomAmounts(changes[FXS.KEYS.CUSTOM_AMOUNTS].newValue);
+          needAmounts = true;
+        }
+
+        if (changes[FXS.KEYS.RECENT]) {
+          recentHistory = FXS.sanitizeRecentHistory(changes[FXS.KEYS.RECENT].newValue);
+          needRecent = true;
+        }
+
+        if (changes[FXS.KEYS.QUICK_ROWS]) {
+          const nextRows = FXS.resolveQuickRows(changes[FXS.KEYS.QUICK_ROWS].newValue);
+          if (nextRows !== quickRows) {
+            quickRows = nextRows;
+            if (document.body) document.body.dataset.quickRows = String(quickRows);
+            needGrid = true;
+            needRenderAll = true;
+          }
+        }
+
+        if (changes[FXS.KEYS.POPULAR_ORDER]) {
+          popularOrder = FXS.resolvePopularOrder(changes[FXS.KEYS.POPULAR_ORDER].newValue);
+          needGrid = true;
+          needRenderAll = true;
+        }
+
+        if (changes[FXS.KEYS.PAGE_AUTO]) {
+          const toggle = $('pageAutoToggle');
+          if (toggle) toggle.checked = changes[FXS.KEYS.PAGE_AUTO].newValue === true;
+        }
+
+        if (changes[FXS.KEYS.LAST] && changes[FXS.KEYS.LAST].newValue && typeof changes[FXS.KEYS.LAST].newValue === 'object') {
+          const nextLast = changes[FXS.KEYS.LAST].newValue;
+          const amountEl = $('amountInput');
+          const isEditingAmount = amountEl && document.activeElement === amountEl;
+          const isFreshSelection = nextLast.source === 'selection' && !nextLast.syncConsumed;
+          if (!isEditingAmount || isFreshSelection) {
+            if (FXC.isValidCurrency(nextLast.currency)) {
+              currency = nextLast.currency;
+            }
+            if (typeof nextLast.amount === 'number' && Number.isFinite(nextLast.amount) && nextLast.amount >= 0) {
+              amount = Math.min(nextLast.amount, FXS.MAX_AMOUNT);
+              amountInputText = amount === 0 ? '0' : (FXS.normalizeAmount(amount) || String(amount));
+              if (amountEl) amountEl.value = amountInputText;
+            }
+            needRenderAll = true;
+          }
+        }
+
+        if (needGrid) {
+          renderRowsStepper();
+          buildQuickGrid();
+          if (sortState.open) renderSortSheet();
+        }
+        if (needRenderAll) {
+          renderAll({ flashRecentRates: flashRecent });
+        } else {
+          if (needFocus) renderFocusCards();
+          if (needAmounts) renderCommonAmounts();
+          if (needRecent) renderRecentHistory();
         }
       });
     }
@@ -3388,7 +4114,12 @@
 
   // ---------- 初始化 ----------
   document.addEventListener('DOMContentLoaded', async () => {
+    isDomReady = true;
+    document.body.dataset.viewMode = viewMode;
     bindEvents();
+    if (isWindowMode) {
+      initWindowModeRuntime();
+    }
 
     const stored = await FXS.safeStorageGet([
       FXS.KEYS.CACHE,
@@ -3399,21 +4130,37 @@
       FXS.KEYS.CUSTOM_AMOUNTS,
       FXS.KEYS.QUICK_ROWS,
       FXS.KEYS.POPULAR_ORDER,
-      FXS.KEYS.POPUP_SIZE
+      FXS.KEYS.POPUP_SIZE,
+      FXS.KEYS.THIRD_REF_ENABLED,
+      FXS.KEYS.THIRD_REF_CURRENCY,
+      FXS.KEYS.AMOUNTS_EXPANDED
     ]);
 
-    const storedPopupSize = stored[FXS.KEYS.POPUP_SIZE];
-    if (isRawPopupSizeValid(storedPopupSize)) {
-      const cleanStoredSize = FXS.sanitizePopupSize(storedPopupSize);
-      resizeState.hasSavedSize = true;
-      if (!resizeState.userAdjusted && (cleanStoredSize.width !== resizeState.width || cleanStoredSize.height !== resizeState.height)) {
-        applyPopupSize(cleanStoredSize.width, cleanStoredSize.height);
+    if (!isWindowMode) {
+      const storedPopupSize = stored[FXS.KEYS.POPUP_SIZE];
+      if (isRawPopupSizeValid(storedPopupSize)) {
+        const migrated = FXS.resolveMigratedPopupSize(storedPopupSize);
+        resizeState.hasSavedSize = true;
+        resizeState.userAdjusted = migrated.userAdjusted;
+        if (!resizeState.draggedDuringSession && (migrated.width !== resizeState.width || migrated.height !== resizeState.height)) {
+          applyPopupSize(migrated.width, migrated.height);
+        }
+        const sizeRecord = makePopupSizeRecord(migrated, migrated.userAdjusted);
+        writeLocalPopupSize(sizeRecord, migrated.userAdjusted);
+        if (migrated.migrated) {
+          FXS.safeStorageSetWithQuotaGuard({ [FXS.KEYS.POPUP_SIZE]: sizeRecord });
+        }
+      } else if (initialLocalPopupSize) {
+        const sizeRecord = makePopupSizeRecord(initialLocalPopupSize, initialLocalPopupSize.userAdjusted);
+        FXS.safeStorageSetWithQuotaGuard({ [FXS.KEYS.POPUP_SIZE]: sizeRecord });
       }
-      writeLocalPopupSize(cleanStoredSize);
-    } else if (initialLocalPopupSize) {
-      FXS.safeStorageSetWithQuotaGuard({ [FXS.KEYS.POPUP_SIZE]: initialLocalPopupSize });
+      syncBodySizeBands(resizeState.width, resizeState.height);
+    } else {
+      syncBodySizeBands(
+        window.innerWidth || document.documentElement.clientWidth || 520,
+        window.innerHeight || document.documentElement.clientHeight || 760
+      );
     }
-    syncBodySizeBands(resizeState.width, resizeState.height);
 
     const cache = stored[FXS.KEYS.CACHE];
     const isTodayValid = FXS.isCacheValidForToday(cache);
@@ -3425,12 +4172,16 @@
       targetCurrency = stored[FXS.KEYS.TARGET];
     }
 
+    thirdRefEnabled = FXS.resolveThirdRefEnabled(stored[FXS.KEYS.THIRD_REF_ENABLED]);
+    preferredThirdCurrency = FXS.resolveThirdRefCurrency(stored[FXS.KEYS.THIRD_REF_CURRENCY]);
+
     quickRows = FXS.resolveQuickRows(stored[FXS.KEYS.QUICK_ROWS]);
     popularOrder = FXS.resolvePopularOrder(stored[FXS.KEYS.POPULAR_ORDER]);
     document.body.dataset.quickRows = String(quickRows);
 
     recentHistory = FXS.sanitizeRecentHistory(stored[FXS.KEYS.RECENT]);
     customAmounts = FXS.resolveCustomAmounts(stored[FXS.KEYS.CUSTOM_AMOUNTS]);
+    amountsExpanded = FXS.resolveAmountsExpanded(stored[FXS.KEYS.AMOUNTS_EXPANDED]);
 
     const last = stored[FXS.KEYS.LAST];
     if (last && typeof last === 'object') {

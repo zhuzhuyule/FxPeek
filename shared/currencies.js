@@ -263,7 +263,7 @@
    *     - 推荐目标 (9) + 其余货币 (26)（按 popularOrder 顺序）
    */
   function getGroupedCurrencies(mode, opts) {
-    const isTarget = mode === 'target';
+    const isTarget = mode === 'target' || mode === 'third';
 
     if (opts && typeof opts === 'object') {
       const order = sanitizePopularOrder(opts.popularOrder);

@@ -12,7 +12,7 @@
   <header class="fx-topbar">
     <div class="fx-brand-group">
       <h1 class="fx-title">汇率快捷换算</h1>
-      <span class="fx-version-tag">v1.5.1</span>
+      <span class="fx-version-tag">v1.6.0</span>
     </div>
 
     <nav class="fx-seg-tabs" role="tablist" aria-label="功能视图切换">
@@ -35,6 +35,12 @@
         </svg>
         <svg class="fx-ico-check" viewBox="0 0 16 16" width="13.5" height="13.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M3.2 8.4l3.1 3.1 6.5-6.8"/>
+        </svg>
+      </button>
+      <button id="popoutWindowBtn" type="button" class="fx-icon-btn fx-popout-btn" title="弹出独立窗口（解除高度限制）" aria-label="弹出独立窗口">
+        <svg class="fx-ico-popout" viewBox="0 0 16 16" width="13.5" height="13.5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path class="fx-ico-popout-arrow" d="M9.5 2.5H13.5V6.5M7.2 8.8L13.5 2.5"/>
+          <path d="M12.5 9.2V12A1.5 1.5 0 0 1 11 13.5H4A1.5 1.5 0 0 1 2.5 12V5A1.5 1.5 0 0 1 4 3.5H6.8"/>
         </svg>
       </button>
     </div>
@@ -118,51 +124,134 @@
           >
         </div>
 
-        <!-- 2d. 底部停靠式常用价区 -->
-        <div class="fx-hub-amounts" aria-label="常用价">
-          <div class="fx-amounts-head">
-            <span class="fx-amounts-title">常用价</span>
-            <button id="resetAmountsBtn" type="button" class="fx-link-btn" hidden>恢复默认</button>
+        <!-- 2d. 底部停靠式常用价区（默认折叠微条，可展开完整管理） -->
+        <div id="hubAmounts" class="fx-hub-amounts" data-expanded="false" aria-label="常用价">
+          <div class="fx-amounts-bar">
+            <button
+              id="amountsToggleBtn"
+              type="button"
+              class="fx-amounts-toggle-btn"
+              aria-expanded="false"
+              aria-controls="amountChips"
+              title="展开或收起全部常用价"
+            >
+              <span>常用价</span><span class="fx-amounts-caret" aria-hidden="true">▾</span>
+            </button>
+            <div id="amountQuickStrip" class="fx-amount-quick-strip" role="group" aria-label="快捷常用金额"></div>
+            <button id="resetAmountsBtn" type="button" class="fx-link-btn fx-amounts-reset-btn" hidden>恢复默认</button>
           </div>
-          <div id="amountChips" class="fx-amounts-grid"></div>
+          <div id="amountChips" class="fx-amounts-grid" hidden></div>
         </div>
       </section>
 
-      <!-- 3. 目标单行大区间 .fx-target-bar -->
-      <section class="fx-target-bar" aria-live="polite" aria-label="目标币种与折算结果">
-        <div class="fx-target-main">
+      <!-- 2.5 源/目标接缝悬浮高清原生 SVG 互换按钮（30×30px，z-index: 20） -->
+      <div class="fx-swap-seam">
+        <button
+          id="swapBridgeBtn"
+          type="button"
+          class="fx-swap-bridge-btn"
+          title="点击互换 USD ↔ CNY"
+          aria-label="互换源币种与目标币种"
+        >
+          <svg class="fx-ico-swap" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path class="fx-swap-arrow-down" stroke="currentColor" stroke-width="1.8" d="M5.25 2.75V13.25M2.75 10.75L5.25 13.25L7.75 10.75"/>
+            <path class="fx-swap-arrow-up" stroke="var(--fx-swap-fg-sub)" stroke-width="1.65" d="M10.75 13.25V2.75M8.25 5.25L10.75 2.75L13.25 5.25"/>
+          </svg>
+        </button>
+      </div>
+
+      <!-- 3. 2+1 统一结果卡片（主目标大区间 + 第三参考币种下联） -->
+      <section class="fx-result-card" aria-label="折算结果与第三参考币种">
+        <div class="fx-target-bar" aria-live="polite">
+          <div class="fx-target-main">
+            <button
+              type="button"
+              id="targetCurBtn"
+              class="fx-target-trigger"
+              role="button"
+              aria-haspopup="listbox"
+              aria-expanded="false"
+              aria-controls="fxCurrencyPicker"
+              title="点击切换目标币种"
+            >
+              <span id="targetFlagSlot" class="fx-flag-slot"></span>
+              <span id="targetSymBadge" class="fx-target-sym" data-sym-len="3">CN¥</span>
+              <span id="targetCurCode" class="fx-target-code">CNY</span>
+              <span class="fx-target-caret" aria-hidden="true">▾</span>
+            </button>
+
+            <span id="resultValue" class="fx-result-value">—</span>
+
+            <button id="copyResultBtn" type="button" class="fx-copy-icon-btn" title="复制折算金额" aria-label="复制折算金额">
+              <svg class="fx-ico-copy" viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/>
+                <path d="M10.5 5.5V3.8A1.3 1.3 0 0 0 9.2 2.5H3.8A1.3 1.3 0 0 0 2.5 3.8v5.4a1.3 1.3 0 0 0 1.3 1.3h1.7"/>
+              </svg>
+              <svg class="fx-ico-copied" viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M3.2 8.4l3.1 3.1 6.5-6.8"/>
+              </svg>
+            </button>
+          </div>
+
+          <div class="fx-target-sub">
+            <span id="resultLabel" class="fx-result-label">约合人民币</span>
+            <span class="fx-target-sub-right">
+              <span id="rateLine" class="fx-rate-line">—</span>
+              <button
+                id="thirdRefRestoreBtn"
+                type="button"
+                class="fx-third-restore-btn"
+                title="重新显示第三参考币种"
+                aria-label="显示第三参考币种"
+                hidden
+              >+ 参考币</button>
+            </span>
+          </div>
+        </div>
+
+        <div id="thirdRefRow" class="fx-third-ref-row" aria-live="polite" aria-label="第三参考币种折算">
           <button
+            id="thirdRefTrigger"
             type="button"
-            id="targetCurBtn"
-            class="fx-target-trigger"
-            role="button"
+            class="fx-third-trigger"
             aria-haspopup="listbox"
             aria-expanded="false"
             aria-controls="fxCurrencyPicker"
-            title="点击切换目标币种"
+            title="切换第三参考币种"
           >
-            <span id="targetFlagSlot" class="fx-flag-slot"></span>
-            <span id="targetSymBadge" class="fx-target-sym" data-sym-len="3">CN¥</span>
-            <span id="targetCurCode" class="fx-target-code">CNY</span>
+            <span id="thirdRefFlagSlot" class="fx-flag-slot"></span>
+            <span id="thirdRefSymBadge" class="fx-third-sym" data-sym-len="1">$</span>
+            <span id="thirdRefCode" class="fx-third-code">USD</span>
             <span class="fx-target-caret" aria-hidden="true">▾</span>
           </button>
-
-          <span id="resultValue" class="fx-result-value">—</span>
-
-          <button id="copyResultBtn" type="button" class="fx-copy-icon-btn" title="复制折算金额" aria-label="复制折算金额">
-            <svg class="fx-ico-copy" viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <span id="thirdRefFallbackTag" class="fx-third-fallback-tag" hidden>自动避重</span>
+          <span id="thirdRefValue" class="fx-third-value fx-tnum">—</span>
+          <button
+            id="thirdRefCopyBtn"
+            type="button"
+            class="fx-third-icon-btn fx-third-copy-btn"
+            title="复制参考币折算金额"
+            aria-label="复制参考币折算金额"
+          >
+            <svg class="fx-ico-copy" viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/>
               <path d="M10.5 5.5V3.8A1.3 1.3 0 0 0 9.2 2.5H3.8A1.3 1.3 0 0 0 2.5 3.8v5.4a1.3 1.3 0 0 0 1.3 1.3h1.7"/>
             </svg>
-            <svg class="fx-ico-copied" viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <svg class="fx-ico-copied" viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M3.2 8.4l3.1 3.1 6.5-6.8"/>
             </svg>
           </button>
-        </div>
-
-        <div class="fx-target-sub">
-          <span id="resultLabel" class="fx-result-label">约合人民币</span>
-          <span id="rateLine" class="fx-rate-line">—</span>
+          <button
+            id="thirdRefToggleBtn"
+            type="button"
+            class="fx-third-icon-btn fx-third-hide-btn"
+            title="收起第三参考币种"
+            aria-label="收起第三参考币种"
+          >
+            <svg viewBox="0 0 16 16" width="11.5" height="11.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+              <path d="M4.2 4.2L11.8 11.8M11.8 4.2L4.2 11.8"/>
+            </svg>
+          </button>
         </div>
       </section>
 

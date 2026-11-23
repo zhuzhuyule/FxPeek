@@ -16,7 +16,11 @@
     HISTORY_CACHE: 'fx-history-cache',
     PIN_SNAPSHOTS: 'fx-pin-snapshots',
     // v1.5.1 新增弹窗尺寸持久化键（E6 回收绝不清除）
-    POPUP_SIZE: 'fx-popup-size'
+    POPUP_SIZE: 'fx-popup-size',
+    // v1.6.0 新增三连参照与常用价折叠配置键（E6 回收绝不清除）
+    THIRD_REF_ENABLED: 'fx-third-ref-enabled',
+    THIRD_REF_CURRENCY: 'fx-third-ref-currency',
+    AMOUNTS_EXPANDED: 'fx-amounts-expanded'
   };
 
   const MAX_AMOUNT = 99999999999; // 11 位整数上限（防 GBP->VND 溢出及科学计数法）
@@ -33,12 +37,17 @@
   const MAX_HISTORY_STALE_DAYS = 14;
   const MAX_PIN_SNAPSHOT_PAIRS = 24;
   const MAX_PIN_SNAPSHOT_DAYS = 30;
-  const DEFAULT_POPUP_WIDTH = 468;
-  const DEFAULT_POPUP_HEIGHT = 560;
+  const DEFAULT_POPUP_WIDTH = 480;
+  const DEFAULT_POPUP_HEIGHT = 596;
+  const LEGACY_DEFAULT_POPUP_WIDTH = 468;
+  const LEGACY_DEFAULT_POPUP_HEIGHT = 560;
   const MIN_POPUP_WIDTH = 388;
   const MAX_POPUP_WIDTH = 760;
   const MIN_POPUP_HEIGHT = 440;
-  const MAX_POPUP_HEIGHT = 592;
+  const MAX_POPUP_HEIGHT = 596;
+  const POPUP_SIZE_SCHEMA_VERSION = 2;
+  const DEFAULT_THIRD_REF_CURRENCY = 'USD';
+  const THIRD_FALLBACK_ORDER = ['USD', 'EUR', 'CNY', 'GBP'];
   const VALID_PIN_RATE_SOURCES = new Set(['live', 'cache', 'fallback']);
   const DAY_KEY_RE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -824,7 +833,7 @@
   }
 
   /**
-   * 清洗并钳位弹窗尺寸至合法区间（[388, 760] x [440, 592]），非法输入回退默认 468x560
+   * 清洗并钳位弹窗尺寸至合法区间（[388, 760] x [440, 596]），非法输入回退默认 480x596
    */
   function sanitizePopupSize(raw) {
     if (!raw || typeof raw !== 'object') {
@@ -842,11 +851,122 @@
   }
 
   /**
-   * 判断清洗后的弹窗尺寸是否为默认尺寸（468x560）
+   * 判断清洗后的弹窗尺寸是否为默认尺寸（480x596）
    */
   function isDefaultPopupSize(size) {
     const clean = sanitizePopupSize(size);
     return clean.width === DEFAULT_POPUP_WIDTH && clean.height === DEFAULT_POPUP_HEIGHT;
+  }
+
+  /**
+   * v1.6.0 Popup v2 尺寸无损迁移与校验：
+   * - 无存储/脏数据 -> 480x596, v:2, userAdjusted:false, migrated:false
+   * - v===2 && !userAdjusted -> 480x596, v:2, userAdjusted:false, migrated:false
+   * - v===2 && userAdjusted -> 钳位合法范围, v:2, userAdjusted:true, migrated:(仅钳位变化时为 true)
+   * - 无 v 且精确 468x560（旧默认） -> 升级至 480x596, v:2, userAdjusted:false, migrated:true
+   * - 无 v 且非 468x560（旧手调） -> 保留并钳位, v:2, userAdjusted:true, migrated:true
+   */
+  function resolveMigratedPopupSize(raw) {
+    if (!raw || typeof raw !== 'object') {
+      return {
+        width: DEFAULT_POPUP_WIDTH,
+        height: DEFAULT_POPUP_HEIGHT,
+        v: POPUP_SIZE_SCHEMA_VERSION,
+        userAdjusted: false,
+        migrated: false
+      };
+    }
+    const wNum = Number(raw.width);
+    const hNum = Number(raw.height);
+    if (!Number.isFinite(wNum) || !Number.isFinite(hNum)) {
+      return {
+        width: DEFAULT_POPUP_WIDTH,
+        height: DEFAULT_POPUP_HEIGHT,
+        v: POPUP_SIZE_SCHEMA_VERSION,
+        userAdjusted: false,
+        migrated: false
+      };
+    }
+    if (raw.v === POPUP_SIZE_SCHEMA_VERSION) {
+      if (!raw.userAdjusted) {
+        return {
+          width: DEFAULT_POPUP_WIDTH,
+          height: DEFAULT_POPUP_HEIGHT,
+          v: POPUP_SIZE_SCHEMA_VERSION,
+          userAdjusted: false,
+          migrated: false
+        };
+      }
+      const clean = sanitizePopupSize(raw);
+      const clamped = clean.width !== raw.width || clean.height !== raw.height;
+      return {
+        width: clean.width,
+        height: clean.height,
+        v: POPUP_SIZE_SCHEMA_VERSION,
+        userAdjusted: true,
+        migrated: clamped
+      };
+    }
+    const roundedW = Math.round(wNum);
+    const roundedH = Math.round(hNum);
+    if (roundedW === LEGACY_DEFAULT_POPUP_WIDTH && roundedH === LEGACY_DEFAULT_POPUP_HEIGHT) {
+      return {
+        width: DEFAULT_POPUP_WIDTH,
+        height: DEFAULT_POPUP_HEIGHT,
+        v: POPUP_SIZE_SCHEMA_VERSION,
+        userAdjusted: false,
+        migrated: true
+      };
+    }
+    const clean = sanitizePopupSize(raw);
+    return {
+      width: clean.width,
+      height: clean.height,
+      v: POPUP_SIZE_SCHEMA_VERSION,
+      userAdjusted: true,
+      migrated: true
+    };
+  }
+
+  /**
+   * 2+1 第三参考币种显隐开关（仅 raw === false 为 false，默认 true）
+   */
+  function resolveThirdRefEnabled(raw) {
+    return raw === false ? false : true;
+  }
+
+  /**
+   * 2+1 第三参考偏好币种（非法回退 USD）
+   */
+  function resolveThirdRefCurrency(raw) {
+    if (typeof raw === 'string' && FXCurrencies && FXCurrencies.isValidCurrency(raw)) {
+      return raw;
+    }
+    return DEFAULT_THIRD_REF_CURRENCY;
+  }
+
+  /**
+   * 2+1 第三参考展示币种智能避重派生（永不篡改偏好落盘值）
+   */
+  function resolveEffectiveThirdCurrency(source, target, preferred) {
+    const pref = resolveThirdRefCurrency(preferred);
+    if (pref !== source && pref !== target) {
+      return { effective: pref, preferred: pref, isFallback: false };
+    }
+    for (let i = 0; i < THIRD_FALLBACK_ORDER.length; i++) {
+      const code = THIRD_FALLBACK_ORDER[i];
+      if (code !== source && code !== target) {
+        return { effective: code, preferred: pref, isFallback: true };
+      }
+    }
+    return { effective: 'GBP', preferred: pref, isFallback: true };
+  }
+
+  /**
+   * 常用价展开态开关（仅 raw === true 为 true，默认折叠 false）
+   */
+  function resolveAmountsExpanded(raw) {
+    return raw === true;
   }
 
   /**
@@ -937,10 +1057,15 @@
     MAX_PIN_SNAPSHOT_DAYS,
     DEFAULT_POPUP_WIDTH,
     DEFAULT_POPUP_HEIGHT,
+    LEGACY_DEFAULT_POPUP_WIDTH,
+    LEGACY_DEFAULT_POPUP_HEIGHT,
     MIN_POPUP_WIDTH,
     MAX_POPUP_WIDTH,
     MIN_POPUP_HEIGHT,
     MAX_POPUP_HEIGHT,
+    POPUP_SIZE_SCHEMA_VERSION,
+    DEFAULT_THIRD_REF_CURRENCY,
+    THIRD_FALLBACK_ORDER,
     getLocalDayKey,
     isValidDayKey,
     shiftLocalDayKey,
@@ -980,6 +1105,11 @@
     safeStorageSetWithQuotaGuard,
     sanitizePopupSize,
     isDefaultPopupSize,
+    resolveMigratedPopupSize,
+    resolveThirdRefEnabled,
+    resolveThirdRefCurrency,
+    resolveEffectiveThirdCurrency,
+    resolveAmountsExpanded,
     safeSetRecentHistory
   };
 
