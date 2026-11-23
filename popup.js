@@ -7,6 +7,115 @@
 
   const SVG_NS = 'http://www.w3.org/2000/svg';
 
+  // ---------- v1.5.1 首帧零闪烁弹窗尺寸同步与拖拽状态 ----------
+  let isExtensionPopup = false;
+  try {
+    if (typeof chrome !== 'undefined' && chrome.extension && typeof chrome.extension.getViews === 'function') {
+      isExtensionPopup = chrome.extension.getViews({ type: 'popup' }).includes(window);
+    }
+  } catch (_) {
+    isExtensionPopup = false;
+  }
+
+  const resizeState = {
+    width: FXS.DEFAULT_POPUP_WIDTH,
+    height: FXS.DEFAULT_POPUP_HEIGHT,
+    hasSavedSize: false,
+    userAdjusted: false,
+    dragging: false,
+    dir: null,
+    pointerId: null,
+    activeHandle: null,
+    startScreenX: 0,
+    startScreenY: 0,
+    startW: FXS.DEFAULT_POPUP_WIDTH,
+    startH: FXS.DEFAULT_POPUP_HEIGHT,
+    hudFadeTimer: null,
+    hudHideTimer: null
+  };
+
+  function isRawPopupSizeValid(raw) {
+    if (!raw || typeof raw !== 'object') return false;
+    return Number.isFinite(Number(raw.width)) && Number.isFinite(Number(raw.height));
+  }
+
+  function readLocalPopupSize() {
+    try {
+      const str = window.localStorage.getItem(FXS.KEYS.POPUP_SIZE);
+      if (!str) return null;
+      const parsed = JSON.parse(str);
+      if (!isRawPopupSizeValid(parsed)) return null;
+      return FXS.sanitizePopupSize(parsed);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function writeLocalPopupSize(size) {
+    try {
+      const clean = FXS.sanitizePopupSize(size);
+      window.localStorage.setItem(FXS.KEYS.POPUP_SIZE, JSON.stringify(clean));
+    } catch (_) {
+      // ignore localStorage restriction
+    }
+  }
+
+  function syncBodySizeBands(width, height) {
+    if (!document.body) return;
+    document.body.dataset.popupWBand = width <= 419 ? 'compact' : 'wide';
+    if (height <= 500) {
+      document.body.dataset.popupHBand = 'short';
+    } else if (height >= 580) {
+      document.body.dataset.popupHBand = 'xtall';
+    } else if (height >= 556) {
+      document.body.dataset.popupHBand = 'tall';
+    } else {
+      document.body.dataset.popupHBand = 'normal';
+    }
+  }
+
+  function applyPopupSize(width, height) {
+    const clean = FXS.sanitizePopupSize({ width, height });
+    resizeState.width = clean.width;
+    resizeState.height = clean.height;
+    document.documentElement.style.setProperty('--fx-popup-w', `${clean.width}px`);
+    document.documentElement.style.setProperty('--fx-popup-h', `${clean.height}px`);
+    syncBodySizeBands(clean.width, clean.height);
+    return clean;
+  }
+
+  function syncStandaloneTestViewportIfNeeded() {
+    if (isExtensionPopup || resizeState.hasSavedSize || resizeState.userAdjusted) return;
+    const vw = Math.round(window.innerWidth || 0);
+    const vh = Math.round(window.innerHeight || 0);
+    if (vw >= 360 && vw <= FXS.MAX_POPUP_WIDTH && vh >= 420 && vh <= FXS.MAX_POPUP_HEIGHT) {
+      applyPopupSize(vw, vh);
+    } else {
+      applyPopupSize(FXS.DEFAULT_POPUP_WIDTH, FXS.DEFAULT_POPUP_HEIGHT);
+    }
+  }
+
+  function getPopupViewportSize() {
+    const docW = document.documentElement.clientWidth || resizeState.width || FXS.DEFAULT_POPUP_WIDTH;
+    const docH = document.documentElement.clientHeight || resizeState.height || FXS.DEFAULT_POPUP_HEIGHT;
+    const winW = window.innerWidth || docW;
+    const winH = window.innerHeight || docH;
+    return {
+      vw: Math.min(docW, winW),
+      vh: Math.min(docH, winH)
+    };
+  }
+
+  // DOMContentLoaded 之前立即同步注入尺寸变量，杜绝首帧闪烁
+  const initialLocalPopupSize = readLocalPopupSize();
+  if (initialLocalPopupSize) {
+    resizeState.hasSavedSize = true;
+    applyPopupSize(initialLocalPopupSize.width, initialLocalPopupSize.height);
+  } else {
+    applyPopupSize(FXS.DEFAULT_POPUP_WIDTH, FXS.DEFAULT_POPUP_HEIGHT);
+    syncStandaloneTestViewportIfNeeded();
+  }
+
   // ---------- 核心运行时状态 ----------
   let rates = Object.assign({}, FXC.FALLBACK.rates);
   let rateDate = FXC.FALLBACK.date;
@@ -577,6 +686,19 @@
     if (valBtn) valBtn.textContent = `${quickRows}行 ▾`;
   }
 
+  function positionRowsPopover() {
+    const pop = $('fxRowsPopover');
+    const anchor = $('rowsValBtn');
+    if (!pop || !anchor) return;
+    const rect = anchor.getBoundingClientRect();
+    const { vw } = getPopupViewportSize();
+    const popW = pop.offsetWidth || 158;
+    const left = Math.max(8, Math.min(Math.round(rect.left + rect.width / 2 - popW / 2), vw - popW - 8));
+    const top = Math.round(rect.bottom + 4);
+    pop.style.left = `${left}px`;
+    pop.style.top = `${top}px`;
+  }
+
   function openRowsPopover() {
     const pop = $('fxRowsPopover');
     const anchor = $('rowsValBtn');
@@ -603,15 +725,8 @@
       pop.appendChild(btn);
     }
 
-    const rect = anchor.getBoundingClientRect();
-    const vw = window.innerWidth || document.documentElement.clientWidth || 388;
-    const popW = 158;
-    const left = Math.max(8, Math.min(Math.round(rect.left + rect.width / 2 - popW / 2), vw - popW - 8));
-    const top = Math.round(rect.bottom + 4);
-
-    pop.style.left = `${left}px`;
-    pop.style.top = `${top}px`;
     pop.hidden = false;
+    positionRowsPopover();
     rowsPopoverState.open = true;
     anchor.setAttribute('aria-expanded', 'true');
   }
@@ -1176,9 +1291,8 @@
     const pop = $('fxTrendPopover');
     if (!pop || !anchorEl) return;
     const r = anchorEl.getBoundingClientRect();
-    const vw = window.innerWidth || document.documentElement.clientWidth || 388;
-    const vh = window.innerHeight || document.documentElement.clientHeight || 540;
-    const pw = 264;
+    const { vw, vh } = getPopupViewportSize();
+    const pw = pop.offsetWidth || Math.max(264, Math.min(320, vw - 164));
     const ph = pop.offsetHeight || 152;
 
     const left = Math.max(8, Math.min(Math.round(r.right - pw + 8), vw - pw - 8));
@@ -2211,20 +2325,21 @@
   function positionCurrencyPicker(triggerEl) {
     const picker = $('fxCurrencyPicker');
     if (!picker) return;
-    const vh = window.innerHeight || document.documentElement.clientHeight || 540;
+    const { vh } = getPopupViewportSize();
     const rect = triggerEl ? triggerEl.getBoundingClientRect() : { top: 44, bottom: 76 };
 
     const spaceBelow = vh - rect.bottom - 12;
     const spaceAbove = rect.top - 12;
+    const maxCap = Math.max(312, vh - 116);
 
     if (spaceBelow >= 210 || spaceBelow >= spaceAbove) {
-      const maxH = Math.min(312, Math.max(168, Math.floor(spaceBelow)));
+      const maxH = Math.min(maxCap, Math.max(164, Math.floor(spaceBelow)));
       picker.dataset.placement = 'bottom';
       picker.style.top = `${Math.max(8, Math.round(rect.bottom + 4))}px`;
       picker.style.bottom = '';
       picker.style.maxHeight = `${maxH}px`;
     } else {
-      const maxH = Math.min(312, Math.max(168, Math.floor(spaceAbove)));
+      const maxH = Math.min(maxCap, Math.max(164, Math.floor(spaceAbove)));
       picker.dataset.placement = 'top';
       picker.style.top = '';
       picker.style.bottom = `${Math.max(8, Math.round(vh - rect.top + 4))}px`;
@@ -2748,7 +2863,228 @@
     scheduleCurrencyHistory();
   }
 
+  // ---------- v1.5.1 五路拖拽缩放（Pointer Events + screenX/screenY）、尺寸胶囊与双击复位 ----------
+  function clearResizeHudTimers() {
+    if (resizeState.hudFadeTimer) {
+      clearTimeout(resizeState.hudFadeTimer);
+      resizeState.hudFadeTimer = null;
+    }
+    if (resizeState.hudHideTimer) {
+      clearTimeout(resizeState.hudHideTimer);
+      resizeState.hudHideTimer = null;
+    }
+  }
+
+  function showResizeHud(text, autoHideDelayMs) {
+    const hud = $('fxResizeHud');
+    if (!hud) return;
+    clearResizeHudTimers();
+    hud.textContent = text;
+    hud.classList.remove('is-fading');
+    hud.hidden = false;
+    if (typeof autoHideDelayMs === 'number' && autoHideDelayMs > 0) {
+      resizeState.hudFadeTimer = setTimeout(() => {
+        hud.classList.add('is-fading');
+        resizeState.hudFadeTimer = null;
+        resizeState.hudHideTimer = setTimeout(() => {
+          hud.hidden = true;
+          hud.classList.remove('is-fading');
+          resizeState.hudHideTimer = null;
+        }, 170);
+      }, autoHideDelayMs);
+    }
+  }
+
+  function persistPopupSize(size) {
+    const clean = FXS.sanitizePopupSize(size);
+    writeLocalPopupSize(clean);
+    FXS.safeStorageSetWithQuotaGuard({ [FXS.KEYS.POPUP_SIZE]: clean });
+    return clean;
+  }
+
+  function repositionOpenOverlays() {
+    if (pickerState.open && pickerState.triggerEl) {
+      positionCurrencyPicker(pickerState.triggerEl);
+    }
+    if (rowsPopoverState.open) {
+      positionRowsPopover();
+    }
+    if (trendState.open && trendState.anchorEl) {
+      positionTrendPopover(trendState.anchorEl);
+    }
+  }
+
+  function resetPopupSizeToDefault() {
+    resizeState.userAdjusted = true;
+    resizeState.hasSavedSize = true;
+    const clean = applyPopupSize(FXS.DEFAULT_POPUP_WIDTH, FXS.DEFAULT_POPUP_HEIGHT);
+    persistPopupSize(clean);
+    repositionOpenOverlays();
+    showResizeHud(`${clean.width} × ${clean.height} · 默认`, 850);
+  }
+
+  function computeNextPopupSize(dir, startW, startH, dx, dy) {
+    let nextW = startW;
+    let nextH = startH;
+    if (dir === 'sw') {
+      nextW = startW - dx;
+      nextH = startH + dy;
+    } else if (dir === 'w') {
+      nextW = startW - dx;
+    } else if (dir === 's') {
+      nextH = startH + dy;
+    } else if (dir === 'se') {
+      nextW = startW + dx;
+      nextH = startH + dy;
+    } else if (dir === 'e') {
+      nextW = startW + dx;
+    }
+    return FXS.sanitizePopupSize({ width: nextW, height: nextH });
+  }
+
+  function finishResizeDrag(e) {
+    if (!resizeState.dragging) return;
+    if (e && typeof e.pointerId === 'number' && e.pointerId !== resizeState.pointerId) return;
+    if (e) e.stopPropagation();
+    const handleEl = resizeState.activeHandle;
+    const pid = resizeState.pointerId;
+    resizeState.dragging = false;
+    resizeState.dir = null;
+    resizeState.pointerId = null;
+    resizeState.activeHandle = null;
+    document.body.classList.remove('fx-resizing');
+    delete document.body.dataset.resizeDir;
+    if (handleEl) {
+      handleEl.classList.remove('is-dragging');
+      try {
+        if (typeof pid === 'number' && handleEl.hasPointerCapture && handleEl.hasPointerCapture(pid)) {
+          handleEl.releasePointerCapture(pid);
+        }
+      } catch (_) {
+        // ignore
+      }
+    }
+    const finalSize = persistPopupSize({ width: resizeState.width, height: resizeState.height });
+    repositionOpenOverlays();
+    showResizeHud(`${finalSize.width} × ${finalSize.height}`, 450);
+  }
+
+  function bindResizeHandles() {
+    const handleDefs = [
+      { id: 'fxResizeGripBL', dir: 'sw', allowReset: true },
+      { id: 'fxResizeEdgeL', dir: 'w', allowReset: false },
+      { id: 'fxResizeEdgeB', dir: 's', allowReset: false },
+      { id: 'fxResizeGripBR', dir: 'se', allowReset: true },
+      { id: 'fxResizeEdgeR', dir: 'e', allowReset: false }
+    ];
+
+    handleDefs.forEach(({ id, dir, allowReset }) => {
+      const el = $(id);
+      if (!el) return;
+
+      el.addEventListener('pointerdown', (e) => {
+        e.stopPropagation();
+        if (typeof e.button === 'number' && e.button !== 0) return;
+        e.preventDefault();
+
+        resizeState.dragging = true;
+        resizeState.dir = dir;
+        resizeState.pointerId = e.pointerId;
+        resizeState.activeHandle = el;
+        resizeState.startScreenX = e.screenX;
+        resizeState.startScreenY = e.screenY;
+        resizeState.startW = resizeState.width;
+        resizeState.startH = resizeState.height;
+        resizeState.userAdjusted = true;
+        resizeState.hasSavedSize = true;
+
+        document.body.classList.add('fx-resizing');
+        document.body.dataset.resizeDir = dir;
+        el.classList.add('is-dragging');
+
+        try {
+          if (typeof el.setPointerCapture === 'function') {
+            el.setPointerCapture(e.pointerId);
+          }
+        } catch (_) {
+          // ignore synthetic pointer events without active pointer
+        }
+
+        showResizeHud(`${resizeState.width} × ${resizeState.height}`);
+      });
+
+      el.addEventListener('pointermove', (e) => {
+        if (!resizeState.dragging || resizeState.activeHandle !== el) return;
+        if (typeof e.pointerId === 'number' && e.pointerId !== resizeState.pointerId) return;
+        e.stopPropagation();
+        const dx = e.screenX - resizeState.startScreenX;
+        const dy = e.screenY - resizeState.startScreenY;
+        const next = computeNextPopupSize(dir, resizeState.startW, resizeState.startH, dx, dy);
+        const clean = applyPopupSize(next.width, next.height);
+        showResizeHud(`${clean.width} × ${clean.height}`);
+        repositionOpenOverlays();
+      });
+
+      el.addEventListener('pointerup', finishResizeDrag);
+      el.addEventListener('pointercancel', finishResizeDrag);
+
+      el.addEventListener('click', (e) => {
+        e.stopPropagation();
+      });
+
+      el.addEventListener('dblclick', (e) => {
+        e.stopPropagation();
+        e.preventDefault();
+        if (allowReset) {
+          resetPopupSizeToDefault();
+        }
+      });
+
+      if (id === 'fxResizeGripBL') {
+        el.addEventListener('keydown', (e) => {
+          const step = e.shiftKey ? 32 : 16;
+          if (e.key === 'Enter' || e.key === ' ' || e.key === '0') {
+            e.preventDefault();
+            e.stopPropagation();
+            resetPopupSizeToDefault();
+          } else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+            e.preventDefault();
+            e.stopPropagation();
+            const dW = e.key === 'ArrowLeft' ? step : (e.key === 'ArrowRight' ? -step : 0);
+            const dH = e.key === 'ArrowDown' ? step : (e.key === 'ArrowUp' ? -step : 0);
+            resizeState.userAdjusted = true;
+            resizeState.hasSavedSize = true;
+            const clean = applyPopupSize(resizeState.width + dW, resizeState.height + dH);
+            persistPopupSize(clean);
+            repositionOpenOverlays();
+            showResizeHud(`${clean.width} × ${clean.height}`, 650);
+          }
+        });
+      }
+    });
+
+    // 兜底监听 window 级 pointermove/pointerup，兼容未触发 setPointerCapture 的合成事件
+    window.addEventListener('pointermove', (e) => {
+      if (!resizeState.dragging) return;
+      if (typeof e.pointerId === 'number' && e.pointerId !== resizeState.pointerId) return;
+      if (resizeState.activeHandle && e.target === resizeState.activeHandle) return;
+      const dx = e.screenX - resizeState.startScreenX;
+      const dy = e.screenY - resizeState.startScreenY;
+      const next = computeNextPopupSize(resizeState.dir, resizeState.startW, resizeState.startH, dx, dy);
+      const clean = applyPopupSize(next.width, next.height);
+      showResizeHud(`${clean.width} × ${clean.height}`);
+      repositionOpenOverlays();
+    });
+    window.addEventListener('pointerup', finishResizeDrag);
+    window.addEventListener('pointercancel', finishResizeDrag);
+    window.addEventListener('resize', () => {
+      syncStandaloneTestViewportIfNeeded();
+      repositionOpenOverlays();
+    });
+  }
+
   function bindEvents() {
+    bindResizeHandles();
     const amountInput = $('amountInput');
 
     amountInput.addEventListener('keydown', (e) => {
@@ -3062,8 +3398,22 @@
       FXS.KEYS.RECENT,
       FXS.KEYS.CUSTOM_AMOUNTS,
       FXS.KEYS.QUICK_ROWS,
-      FXS.KEYS.POPULAR_ORDER
+      FXS.KEYS.POPULAR_ORDER,
+      FXS.KEYS.POPUP_SIZE
     ]);
+
+    const storedPopupSize = stored[FXS.KEYS.POPUP_SIZE];
+    if (isRawPopupSizeValid(storedPopupSize)) {
+      const cleanStoredSize = FXS.sanitizePopupSize(storedPopupSize);
+      resizeState.hasSavedSize = true;
+      if (!resizeState.userAdjusted && (cleanStoredSize.width !== resizeState.width || cleanStoredSize.height !== resizeState.height)) {
+        applyPopupSize(cleanStoredSize.width, cleanStoredSize.height);
+      }
+      writeLocalPopupSize(cleanStoredSize);
+    } else if (initialLocalPopupSize) {
+      FXS.safeStorageSetWithQuotaGuard({ [FXS.KEYS.POPUP_SIZE]: initialLocalPopupSize });
+    }
+    syncBodySizeBands(resizeState.width, resizeState.height);
 
     const cache = stored[FXS.KEYS.CACHE];
     const isTodayValid = FXS.isCacheValidForToday(cache);

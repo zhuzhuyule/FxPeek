@@ -14,7 +14,9 @@
     QUICK_ROWS: 'fx-quick-rows',
     POPULAR_ORDER: 'fx-popular-order',
     HISTORY_CACHE: 'fx-history-cache',
-    PIN_SNAPSHOTS: 'fx-pin-snapshots'
+    PIN_SNAPSHOTS: 'fx-pin-snapshots',
+    // v1.5.1 新增弹窗尺寸持久化键（E6 回收绝不清除）
+    POPUP_SIZE: 'fx-popup-size'
   };
 
   const MAX_AMOUNT = 99999999999; // 11 位整数上限（防 GBP->VND 溢出及科学计数法）
@@ -31,6 +33,12 @@
   const MAX_HISTORY_STALE_DAYS = 14;
   const MAX_PIN_SNAPSHOT_PAIRS = 24;
   const MAX_PIN_SNAPSHOT_DAYS = 30;
+  const DEFAULT_POPUP_WIDTH = 468;
+  const DEFAULT_POPUP_HEIGHT = 560;
+  const MIN_POPUP_WIDTH = 388;
+  const MAX_POPUP_WIDTH = 760;
+  const MIN_POPUP_HEIGHT = 440;
+  const MAX_POPUP_HEIGHT = 592;
   const VALID_PIN_RATE_SOURCES = new Set(['live', 'cache', 'fallback']);
   const DAY_KEY_RE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -816,6 +824,32 @@
   }
 
   /**
+   * 清洗并钳位弹窗尺寸至合法区间（[388, 760] x [440, 592]），非法输入回退默认 468x560
+   */
+  function sanitizePopupSize(raw) {
+    if (!raw || typeof raw !== 'object') {
+      return { width: DEFAULT_POPUP_WIDTH, height: DEFAULT_POPUP_HEIGHT };
+    }
+    const wNum = Number(raw.width);
+    const hNum = Number(raw.height);
+    if (!Number.isFinite(wNum) || !Number.isFinite(hNum)) {
+      return { width: DEFAULT_POPUP_WIDTH, height: DEFAULT_POPUP_HEIGHT };
+    }
+    return {
+      width: Math.max(MIN_POPUP_WIDTH, Math.min(MAX_POPUP_WIDTH, Math.round(wNum))),
+      height: Math.max(MIN_POPUP_HEIGHT, Math.min(MAX_POPUP_HEIGHT, Math.round(hNum)))
+    };
+  }
+
+  /**
+   * 判断清洗后的弹窗尺寸是否为默认尺寸（468x560）
+   */
+  function isDefaultPopupSize(size) {
+    const clean = sanitizePopupSize(size);
+    return clean.width === DEFAULT_POPUP_WIDTH && clean.height === DEFAULT_POPUP_HEIGHT;
+  }
+
+  /**
    * E6 分级写超配额释放保护：
    * ① 清 fx-history-cache -> ② 裁剪无活跃 Pin 引用的 fx-pin-snapshots -> ③ 裁剪未固定普通 LRU
    * 严禁丢失已 Pin 记录与 fx-cache
@@ -901,6 +935,12 @@
     MAX_HISTORY_STALE_DAYS,
     MAX_PIN_SNAPSHOT_PAIRS,
     MAX_PIN_SNAPSHOT_DAYS,
+    DEFAULT_POPUP_WIDTH,
+    DEFAULT_POPUP_HEIGHT,
+    MIN_POPUP_WIDTH,
+    MAX_POPUP_WIDTH,
+    MIN_POPUP_HEIGHT,
+    MAX_POPUP_HEIGHT,
     getLocalDayKey,
     isValidDayKey,
     shiftLocalDayKey,
@@ -938,6 +978,8 @@
     safeStorageSet,
     safeStorageRemove,
     safeStorageSetWithQuotaGuard,
+    sanitizePopupSize,
+    isDefaultPopupSize,
     safeSetRecentHistory
   };
 

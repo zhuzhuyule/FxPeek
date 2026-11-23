@@ -12,7 +12,7 @@
   <header class="fx-topbar">
     <div class="fx-brand-group">
       <h1 class="fx-title">汇率快捷换算</h1>
-      <span class="fx-version-tag">v1.5</span>
+      <span class="fx-version-tag">v1.5.1</span>
     </div>
 
     <nav class="fx-seg-tabs" role="tablist" aria-label="功能视图切换">
@@ -40,7 +40,7 @@
     </div>
   </header>
 
-  <main>
+  <main class="fx-main">
     <!-- 快捷换算 Tab -->
     <section id="viewConvert" role="tabpanel" aria-labelledby="tabConvert">
       <!-- 2. 融合源区主卡 .fx-source-hub -->
@@ -324,6 +324,39 @@
   </div>
 
   <div id="fxToast" class="fx-toast" role="status" aria-live="polite" hidden></div>
+
+  <!-- 五路拖拽缩放热区与紧凑尺寸胶囊（v1.5.1，纯 Pointer Events + screenX/screenY） -->
+  <div id="fxResizeEdgeL" class="fx-resize-edge fx-resize-edge-l" data-resize-dir="w" aria-hidden="true"></div>
+  <div id="fxResizeEdgeR" class="fx-resize-edge fx-resize-edge-r" data-resize-dir="e" aria-hidden="true"></div>
+  <div id="fxResizeEdgeB" class="fx-resize-edge fx-resize-edge-b" data-resize-dir="s" aria-hidden="true"></div>
+  <div
+    id="fxResizeGripBL"
+    class="fx-resize-grip fx-resize-grip-bl"
+    data-resize-dir="sw"
+    role="button"
+    tabindex="0"
+    title="拖拽调整窗口大小 · 双击恢复默认"
+    aria-label="拖拽调整窗口大小，双击恢复默认尺寸"
+  >
+    <svg class="fx-resize-grip-svg" viewBox="0 0 14 14" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" aria-hidden="true">
+      <path d="M2.5 4.2L9.8 11.5"/>
+      <path d="M2.5 7.8L6.2 11.5"/>
+      <path d="M2.5 11.2L2.8 11.5"/>
+    </svg>
+  </div>
+  <div
+    id="fxResizeGripBR"
+    class="fx-resize-grip fx-resize-grip-br"
+    data-resize-dir="se"
+    aria-hidden="true"
+    title="拖拽调整窗口大小 · 双击恢复默认"
+  >
+    <svg class="fx-resize-grip-svg" viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" aria-hidden="true">
+      <path d="M9.8 4.2L4.2 9.8"/>
+      <path d="M9.8 7.5L7.5 9.8"/>
+    </svg>
+  </div>
+  <div id="fxResizeHud" class="fx-resize-hud" role="status" aria-live="polite" hidden></div>
 
   <script src="shared/currencies.js"></script>
   <script src="shared/storage.js"></script>
