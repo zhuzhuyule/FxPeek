@@ -1,0 +1,16 @@
+# macOS / OS metadata
+.DS_Store
+._*
+Thumbs.db
+
+# Release archives & build artifacts
+*.zip
+*.crx
+*.pem
+dist/
+build/
+
+# Dependencies & caches
+node_modules/
+.cache/
+*.log
