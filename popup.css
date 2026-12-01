@@ -392,8 +392,8 @@ select:focus-visible,
   margin-bottom: 6px;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 6px;
+  justify-content: flex-start;
+  gap: 12px;
   flex-shrink: 0;
 }
 
@@ -466,6 +466,7 @@ select:focus-visible,
 }
 
 .fx-topbar-actions {
+  margin-left: auto;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -3633,7 +3634,7 @@ body.fx-resizing[data-resize-dir="s"] * { cursor: ns-resize !important; }
     display: none;
   }
   .fx-topbar {
-    gap: 4px;
+    gap: 8px;
   }
   .fx-topbar-actions {
     gap: 4px;
@@ -3663,7 +3664,7 @@ body[data-popup-w-band="compact"] .fx-version-tag {
   display: none;
 }
 body[data-popup-w-band="compact"] .fx-topbar {
-  gap: 4px;
+  gap: 8px;
 }
 body[data-popup-w-band="compact"] .fx-topbar-actions {
   gap: 4px;

@@ -4,6 +4,12 @@
 
 **轻量、零依赖、即看即算的 Chrome 多币种汇率换算扩展（Manifest V3）**
 
+<p>
+  <img src="docs/assets/flag-cn.svg" alt="简体中文" width="18" height="12" />&nbsp;<strong>简体中文</strong>
+  &nbsp;&nbsp;·&nbsp;&nbsp;
+  <a href="./README.en.md"><img src="docs/assets/flag-us.svg" alt="English" width="18" height="12" />&nbsp;English</a>
+</p>
+
 [![License: MIT](https://img.shields.io/badge/License-MIT-0d9488.svg)](./LICENSE)
 [![Manifest V3](https://img.shields.io/badge/Chrome-Manifest%20V3-2563eb.svg)](./manifest.json)
 [![Zero Dependencies](https://img.shields.io/badge/Dependencies-Zero-059669.svg)](#隐私与权限透明说明)
@@ -59,7 +65,7 @@
 
 ### 方式一：下载 Release 压缩包（推荐）
 
-1. 前往 [GitHub Releases](https://github.com/zhuzhuyule/FxPeek/releases/latest) 下载最新版 **`FxPeek-v1.6.0.zip`** 并解压到本地目录；
+1. 前往 [GitHub Releases](https://github.com/zhuzhuyule/FxPeek/releases/latest) 下载最新版 **`FxPeek-v1.6.1.zip`** 并解压到本地目录；
 2. 在 Chrome / Edge / Brave 地址栏打开 `chrome://extensions/`；
 3. 开启右上角 **「开发者模式」**；
 4. 点击 **「加载已解压的扩展程序」**，选择刚刚解压出的目录；
@@ -94,7 +100,11 @@ FxPeek 坚持最小权限原则：**零埋点、零追踪、零外部 CDN / 第�
 ## 版本演进历史
 
 <details>
-<summary>展开查看 v1.6.0 ~ v1.3.0 更新记录</summary>
+<summary>展开查看 v1.6.1 ~ v1.3.0 更新记录</summary>
+
+### v1.6.1
+- 优化顶栏布局间距：将品牌标题区（`FxPeek v1.6.1`）与功能切换区（`快捷换算` / `汇率一览`）调整为靠左紧凑编组，右侧操作区稳固贴右，在 `388px` 紧凑宽、默认 `480×596` 及独立小窗宽屏下均保持均衡视觉层次与零横向溢出。
+- 新增中英双语文档（`README.md` / `README.en.md`）与纯矢量国旗 SVG 图标切换入口，优化开源项目主页阅读体验。
 
 ### v1.6.0
 - 新增 **2+1 三连参照与智能避重**（默认 `USD`，碰撞时按 `USD → EUR → CNY → GBP` 自动派生并保留原偏好）。

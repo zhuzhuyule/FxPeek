@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="18" height="12" viewBox="0 0 18 12" role="img" aria-label="United States flag">
+  <defs>
+    <clipPath id="us-clip">
+      <rect width="18" height="12" rx="2"/>
+    </clipPath>
+  </defs>
+  <g clip-path="url(#us-clip)">
+    <rect width="18" height="12" fill="#FFFFFF"/>
+    <rect y="0.000" width="18" height="0.923" fill="#B22234"/>
+    <rect y="1.846" width="18" height="0.923" fill="#B22234"/>
+    <rect y="3.692" width="18" height="0.923" fill="#B22234"/>
+    <rect y="5.538" width="18" height="0.923" fill="#B22234"/>
+    <rect y="7.385" width="18" height="0.923" fill="#B22234"/>
+    <rect y="9.231" width="18" height="0.923" fill="#B22234"/>
+    <rect y="11.077" width="18" height="0.923" fill="#B22234"/>
+    <rect width="7.60" height="6.462" fill="#3C3B6E"/>
+    <circle cx="0.92" cy="0.88" r="0.34" fill="#FFFFFF"/>
+    <circle cx="2.36" cy="0.88" r="0.34" fill="#FFFFFF"/>
+    <circle cx="3.80" cy="0.88" r="0.34" fill="#FFFFFF"/>
+    <circle cx="5.24" cy="0.88" r="0.34" fill="#FFFFFF"/>
+    <circle cx="6.68" cy="0.88" r="0.34" fill="#FFFFFF"/>
+    <circle cx="1.62" cy="2.06" r="0.34" fill="#FFFFFF"/>
+    <circle cx="3.06" cy="2.06" r="0.34" fill="#FFFFFF"/>
+    <circle cx="4.50" cy="2.06" r="0.34" fill="#FFFFFF"/>
+    <circle cx="5.94" cy="2.06" r="0.34" fill="#FFFFFF"/>
+    <circle cx="0.92" cy="3.24" r="0.34" fill="#FFFFFF"/>
+    <circle cx="2.36" cy="3.24" r="0.34" fill="#FFFFFF"/>
+    <circle cx="3.80" cy="3.24" r="0.34" fill="#FFFFFF"/>
+    <circle cx="5.24" cy="3.24" r="0.34" fill="#FFFFFF"/>
+    <circle cx="6.68" cy="3.24" r="0.34" fill="#FFFFFF"/>
+    <circle cx="1.62" cy="4.42" r="0.34" fill="#FFFFFF"/>
+    <circle cx="3.06" cy="4.42" r="0.34" fill="#FFFFFF"/>
+    <circle cx="4.50" cy="4.42" r="0.34" fill="#FFFFFF"/>
+    <circle cx="5.94" cy="4.42" r="0.34" fill="#FFFFFF"/>
+    <circle cx="0.92" cy="5.60" r="0.34" fill="#FFFFFF"/>
+    <circle cx="2.36" cy="5.60" r="0.34" fill="#FFFFFF"/>
+    <circle cx="3.80" cy="5.60" r="0.34" fill="#FFFFFF"/>
+    <circle cx="5.24" cy="5.60" r="0.34" fill="#FFFFFF"/>
+    <circle cx="6.68" cy="5.60" r="0.34" fill="#FFFFFF"/>
+  </g>
+  <rect x="0.25" y="0.25" width="17.5" height="11.5" rx="1.75" fill="none" stroke="rgba(15,23,42,0.18)" stroke-width="0.5"/>
+</svg>

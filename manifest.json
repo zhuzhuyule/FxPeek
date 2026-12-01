@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "FxPeek - 汇率快捷换算",
-  "version": "1.6.0",
+  "version": "1.6.1",
   "description": "FxPeek — 多币种（35种全球主流货币）2+1三连参照智能避重、常用价折叠微条、接缝一键互换、480×596拖拽缩放与独立小窗、最近转化Pin与SVG走势监控及高精度网页价格识别。",
   "homepage_url": "https://github.com/zhuzhuyule/FxPeek",
   "permissions": [
