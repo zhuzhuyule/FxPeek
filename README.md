@@ -15,6 +15,14 @@
 [![Zero Dependencies](https://img.shields.io/badge/Dependencies-Zero-059669.svg)](#隐私与权限透明说明)
 [![35 Currencies](https://img.shields.io/badge/Currencies-35-475569.svg)](#核心特性)
 
+<p>
+  <a href="https://fxpeek.ause.cc"><strong>产品官网 &amp; 在线试算</strong></a>
+  &nbsp;&nbsp;·&nbsp;&nbsp;
+  <a href="https://github.com/zhuzhuyule/FxPeek/releases/latest">下载最新版 (.zip)</a>
+  &nbsp;&nbsp;·&nbsp;&nbsp;
+  <a href="https://blog.ause.cc/posts/fxpeek-chrome-extension/">工程实战复盘</a>
+</p>
+
 浏览海外 VPS、SaaS 订阅、海淘定价页时自动折算价格微标；打开弹窗即享 2+1 三连参照、汇率一览、Pin 涨跌监控与独立小窗。
 
 </div>

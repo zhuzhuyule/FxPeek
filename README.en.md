@@ -15,6 +15,14 @@
 [![Zero Dependencies](https://img.shields.io/badge/Dependencies-Zero-059669.svg)](#privacy-and-permissions)
 [![35 Currencies](https://img.shields.io/badge/Currencies-35-475569.svg)](#key-features)
 
+<p>
+  <a href="https://fxpeek.ause.cc"><strong>Official Website &amp; Live Demo</strong></a>
+  &nbsp;&nbsp;·&nbsp;&nbsp;
+  <a href="https://github.com/zhuzhuyule/FxPeek/releases/latest">Download Latest (.zip)</a>
+  &nbsp;&nbsp;·&nbsp;&nbsp;
+  <a href="https://blog.ause.cc/posts/fxpeek-chrome-extension/">Engineering Notes</a>
+</p>
+
 Automatically converts foreign prices inline while browsing global VPS, SaaS pricing, and cross-border shopping pages; open the popup for a 2+1 three-way reference, 35-currency rate overview, pinned rate-change tracking, and a standalone window.
 
 </div>
