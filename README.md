@@ -2,6 +2,8 @@
 
 # FxPeek
 
+[![ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/E1V62BT4K7)
+
 **轻量、零依赖、即看即算的 Chrome 多币种汇率换算扩展（Manifest V3）**
 
 <p>
