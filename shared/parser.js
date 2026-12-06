@@ -11,9 +11,10 @@
   }
 
   // 欧洲/点千分位习惯币种集合
+  // RUB 跨境站常见点千分位，补入集合；严禁加入 CHF/ZAR 防误伤点小数
   const EURO_DOT_THOUSAND_CODES = new Set([
     'EUR', 'PLN', 'CZK', 'HUF', 'DKK', 'SEK', 'NOK',
-    'IDR', 'VND', 'CLP', 'BRL', 'TRY'
+    'IDR', 'VND', 'CLP', 'BRL', 'TRY', 'RUB'
   ]);
 
   /**
@@ -21,11 +22,29 @@
    * 兼容：
    * - 英美：1,299.50 / 1,299 / 19.99
    * - 欧式：1.299,50 / 19,99 / 1.299.000,50 / 1.299（欧式币种）
-   * - 空格/窄不换行空格千分位：1 299 / 1\u00A0299,50 / 1\u202F299.50
+   * - 空格/窄不换行空格千分位：1 299 / 1\u00A0299,50 / 1\u202F299.50（脏串 12 34 拒收）
+   * - 瑞郎撇号：1'299.50 / 1\u2019299.50 / 1\u2018299.50
+   * - 印度 2-2-3：1,23,456 / 12,34,567.89（拒收 12,34.56 错位串）
+   * - 前导零逗号小数：0,125 -> 0.125（根治 1000× 放大）
    */
   function parseLocalizedNumber(numStr, currencyHint) {
     if (typeof numStr !== 'string') return null;
-    const cleaned = numStr.trim().replace(/[\u00A0\u202F ]/g, '');
+    const trimmed = numStr.trim();
+    if (!trimmed || !/^\d[\d.,\u00A0\u202F '\u2019\u2018]*$/.test(trimmed)) return null;
+
+    // 瑞郎撇号分支（ASCII 直撇号 + 弯撇号 U+2019/U+2018）：1'299.50 / 1\u2019299,50
+    if (/['\u2019\u2018]/.test(trimmed)) {
+      if (!/^[1-9]\d{0,2}(?:['\u2019\u2018]\d{3})+(?:[.,]\d{1,5})?$/.test(trimmed)) return null;
+      const apostropheVal = Number(trimmed.replace(/['\u2019\u2018]/g, ''));
+      return Number.isFinite(apostropheVal) ? apostropheVal : null;
+    }
+
+    // 空格千分位分支：先严格校验再去空白（防 12 34 被静默拼接成 1234）
+    let cleaned = trimmed;
+    if (/[\u00A0\u202F ]/.test(cleaned)) {
+      if (!/^[1-9]\d{0,2}(?:[\u00A0\u202F ]\d{3})+(?:[.,]\d{1,5})?$/.test(cleaned)) return null;
+      cleaned = cleaned.replace(/[\u00A0\u202F ]/g, '');
+    }
     if (!cleaned || !/^\d[\d.,]*$/.test(cleaned)) return null;
 
     const hasDot = cleaned.includes('.');
@@ -37,17 +56,25 @@
       const lastComma = cleaned.lastIndexOf(',');
       if (lastComma > lastDot) {
         // 欧式：1.299,50 -> 1299.50
-        canonical = cleaned.replace(/\./g, '').replace(',', '.');
-      } else {
+        canonical = cleaned.replace(/\./g, '').replace(/,/g, '.');
+      } else if (/^[1-9]\d{0,2}(?:,\d{3})+(?:\.\d{1,5})?$/.test(cleaned)) {
         // 英美：1,299.50 -> 1299.50
         canonical = cleaned.replace(/,/g, '');
+      } else if (/^[1-9]\d?(?:,\d{2})*,\d{3}(?:\.\d{1,5})?$/.test(cleaned)) {
+        // 印度 2-2-3：1,23,456.78 -> 123456.78（拒收 12,34.56 错位串）
+        canonical = cleaned.replace(/,/g, '');
+      } else {
+        return null;
       }
     } else if (hasComma) {
-      if (/^\d{1,3}(?:,\d{3})+$/.test(cleaned)) {
-        // 英美千分位：1,299 / 1,299,000
+      if (/^[1-9]\d{0,2}(?:,\d{3})+$/.test(cleaned)) {
+        // 英美千分位：1,299 / 1,299,000（首段禁前导零，防 0,125 误判 125）
         canonical = cleaned.replace(/,/g, '');
-      } else if (/^\d+,\d{1,2}$/.test(cleaned)) {
-        // 欧式小数：19,99 / 1299,5
+      } else if (/^[1-9]\d?(?:,\d{2})*,\d{3}$/.test(cleaned)) {
+        // 印度纯整数 2-2-3：1,23,456 -> 123456
+        canonical = cleaned.replace(/,/g, '');
+      } else if (/^\d+,\d{1,5}$/.test(cleaned)) {
+        // 欧式小数：19,99 / 1299,5 / 0,125 / 0,00029（上限放宽至 5 位支持汇率回环）
         canonical = cleaned.replace(',', '.');
       } else {
         return null;
@@ -57,9 +84,9 @@
         // 多段欧式千分位：1.299.000
         canonical = cleaned.replace(/\./g, '');
       } else if (/^[1-9]\d{0,2}\.\d{3}$/.test(cleaned) && currencyHint && EURO_DOT_THOUSAND_CODES.has(currencyHint)) {
-        // 单段欧式千分位：1.299 € / Rp 50.000
+        // 单段欧式千分位：1.299 € / Rp 50.000 / 97.500 CLP（CHF/ZAR 严禁加入）
         canonical = cleaned.replace(/\./g, '');
-      } else if (/^\d+\.\d{1,4}$/.test(cleaned)) {
+      } else if (/^\d+\.\d{1,5}$/.test(cleaned)) {
         canonical = cleaned;
       } else {
         return null;
@@ -389,15 +416,21 @@
 
   // ---------- 正则词表编译（DIAG-07 / DIAG-08 / DIAG-09 / DIAG-10） ----------
 
-  // 严格数字模式（不含前后边界，拼接时外加 (?<![\d.,]) 与 (?![\d.,])）
+  // 严格数字模式（NUM_CORE 不含前后边界）——FXPEEK-I18N-NUMFMT 新增印度 2-2-3 与瑞郎撇号 3-3 分支；
+  // NUM_TAIL_BOUNDED（供前置符号 *_BEFORE，仅尾边界）/ NUM_BOUNDED（供后置符号 *_AFTER，前后双边界）：
+  // 尾边界 (?![\d.,]|['\u2019\u2018]\d) 防撇号截断（1'299 不截为 1），
+  // 前边界 (?<![\d.,]|\d['\u2019\u2018]) 防组内截断且放行单引号包裹 '$100'。
   const NUM_CORE = '(?:' +
     '\\d{1,3}(?:,\\d{3})+(?:\\.\\d{1,2})?' +
+    '|\\d{1,2}(?:,\\d{2})*,\\d{3}(?:\\.\\d{1,2})?' +
+    '|\\d{1,3}(?:[\'\\u2019\\u2018]\\d{3})+(?:[.,]\\d{1,2})?' +
     '|\\d{1,3}(?:\\.\\d{3})+(?:,\\d{1,2})?' +
     '|\\d{1,3}(?:[\\u00A0\\u202F ]\\d{3})+(?:[.,]\\d{1,2})?' +
     '|\\d+(?:[.,]\\d{1,2})?' +
   ')';
 
-  const NUM_BOUNDED = '(?<![\\d.,])(' + NUM_CORE + ')(?![\\d.,])';
+  const NUM_TAIL_BOUNDED = '(' + NUM_CORE + ')(?![\\d.,]|[\'\\u2019\\u2018]\\d)';
+  const NUM_BOUNDED = '(?<![\\d.,]|\\d[\'\\u2019\\u2018])(' + NUM_CORE + ')(?![\\d.,]|[\'\\u2019\\u2018]\\d)';
 
   // 1) 多字符带前缀符号（2~3 字母允许可选空格如 AU $12 / HK $100 / NT $300；单字母 A$/C$/S$/R$ 严禁空格以防误吃英文冠词 "a $10"）
   const PREFIXED_SYM_ENTRIES = [
@@ -468,8 +501,10 @@
   const RE_GRAPHIC_AFTER = new RegExp(NUM_BOUNDED + '\\s*([$€£¥円₩₺₱฿₽₹₫₪])(?![A-Za-z])', 'g');
 
   // 3) 字母/变音符号货币（RM / Rp / zł / Kč / Ft / kr / R）—— 严格大小写与边界
-  const RE_LETTER_SYM_BEFORE = new RegExp('(?<![A-Za-z])(RM|Rp\\.?|zł|Kč|Ft|kr\\.?|R)(?![A-Za-z])\\s*' + NUM_BOUNDED, 'g');
-  const RE_LETTER_SYM_AFTER = new RegExp(NUM_BOUNDED + '\\s*(?<![A-Za-z])(RM|zł|Kč|Ft|kr\\.?)(?![A-Za-z])', 'g');
+  // FXPEEK-I18N-NUMFMT：*_BEFORE 改接 NUM_TAIL_BOUNDED（无前置 lookbehind，根治 Rp.50.000 / kr.1.299,50
+  // 因符号末尾 '.' 触发 (?<![\\d.,]) 漏识）；新增 SFr.? 前缀严格大写映射 CHF、后置严格大写 TL 映射 TRY。
+  const RE_LETTER_SYM_BEFORE = new RegExp('(?<![A-Za-z])(RM|Rp\\.?|SFr\\.?|zł|Kč|Ft|kr\\.?|R)(?![A-Za-z])\\s*' + NUM_TAIL_BOUNDED, 'g');
+  const RE_LETTER_SYM_AFTER = new RegExp(NUM_BOUNDED + '\\s*(?<![A-Za-z])(RM|TL|zł|Kč|Ft|kr\\.?)(?![A-Za-z])', 'g');
 
   // 4) 3 字母 ISO 代码 —— 严格区分大小写（禁止 'i' 标志，杜绝 Try 14 days / rub 2 / php 8.3）
   const ISO_CODES = (FXCurrencies ? FXCurrencies.ALL_CURRENCIES.map((c) => c.code) : ['USD', 'CNY', 'EUR'])
@@ -589,6 +624,7 @@
       let code = null;
       if (tok === 'RM') code = 'MYR';
       else if (tok === 'Rp' || tok === 'Rp.') code = 'IDR';
+      else if (tok === 'SFr' || tok === 'SFr.') code = 'CHF';
       else if (tok === 'zł') code = 'PLN';
       else if (tok === 'Kč') code = 'CZK';
       else if (tok === 'Ft') code = 'HUF';
@@ -607,6 +643,12 @@
       const tok = m[2];
       let code = null;
       if (tok === 'RM') code = 'MYR';
+      else if (tok === 'TL') {
+        // 严格大写 TL -> TRY：复用 TRY 英文停用词防护（防全大写标题误报）
+        const tlAfterStr = norm.slice(m.index + m[0].length, m.index + m[0].length + 24);
+        if (/^\s*(?:days?|weeks?|months?|hours?|minutes?|times?|free|now|for)\b/i.test(tlAfterStr)) continue;
+        code = 'TRY';
+      }
       else if (tok === 'zł') code = 'PLN';
       else if (tok === 'Kč') code = 'CZK';
       else if (tok === 'Ft') code = 'HUF';
@@ -956,15 +998,27 @@
       if (node !== rootEl && (isVisuallyHiddenElement(node) || isA11yScreenReaderTwin(node))) return;
       if (node !== rootEl && !rootIsStruck && isStruckElement(node)) return;
 
-      const isFractionNode = node !== rootEl && (tag === 'SUP' || FRACTION_CLASS_RE.test(cls));
-      if (isFractionNode) {
-        const inner = (node.textContent || '').trim();
-        if (/^\d{2}$/.test(inner)) {
-          const trimmedRight = out.replace(/\s+$/, '');
-          if (/\d$/.test(trimmedRight) && !/[.,]$/.test(trimmedRight)) {
-            out = trimmedRight + '.' + inner;
-            return;
-          }
+      // FXPEEK-I18N-NUMFMT：SUP / 小数类节点 / 紧跟 [.,] 后的纯 2 位 <span> 均视为小数节点
+      const inner = (node.textContent || '').trim();
+      const isFractionNode = node !== rootEl && (
+        tag === 'SUP' ||
+        FRACTION_CLASS_RE.test(cls) ||
+        (tag === 'SPAN' && /^\d{2}$/.test(inner))
+      );
+      if (isFractionNode && /^\d{2}$/.test(inner)) {
+        const trimmedRight = out.replace(/\s+$/, '');
+        if (/[.,]$/.test(trimmedRight)) {
+          // 已显式以小数符结尾（如 1.299, <span>99</span>€）：去尾部空白直接拼接，不漏识
+          out = trimmedRight + inner;
+          return;
+        }
+        if (/\d$/.test(trimmedRight)) {
+          // 无小数符：按整数末段形态定界 —— 点千分位（1.299）或空格千分位非 CHF（1 299）补 ','，否则补 '.'
+          const isDotGrouped = /\d\.\d{3}$/.test(trimmedRight);
+          const isSpaceGrouped = !isDotGrouped && !/(?:CHF|SFr\.?)\s[^\d]*$/.test(trimmedRight) &&
+            /\d[\u00A0\u202F ]\d{3}$/.test(trimmedRight);
+          out = trimmedRight + (isDotGrouped || isSpaceGrouped ? ',' : '.') + inner;
+          return;
         }
       }
 
@@ -982,7 +1036,8 @@
    * 校验容器提取文本是否主要由价格构成（DIAG-06：替换固定 8 字符差）
    * 去除常见价格前后缀（起/税込/税抜/含税/包邮/每件/mo/month/yr/from/approx/~）后判断有效占比
    */
-  const PRICE_AFFIX_RE = /(?:起|税込|税抜|含税|包邮|到手价|券后|现价|售价|约|仅售|低至|每件|每月|每年|\/mo(?:nth)?|\/yr|\/year|\/wk|\/week|per\s+(?:month|year|day|item)|each|from|starting\s+at|approx\.?|only|now|[~～+()（）【】[\]:：·•\-–—])/gi;
+  // FXPEEK-I18N-NUMFMT：增补欧土计费周期后缀（土耳其 /ay /yıl、德 /Monat /Jahr、法 /mois、西 /mes、荷波 /mies.）
+  const PRICE_AFFIX_RE = /(?:起|税込|税抜|含税|包邮|到手价|券后|现价|售价|约|仅售|低至|每件|每月|每年|\/mo(?:nth)?|\/yr|\/year|\/wk|\/week|\/ay|\/yıl|\/Monat|\/Jahr|\/mois|\/mes|\/mies\.?|per\s+(?:month|year|day|item)|each|from|starting\s+at|approx\.?|only|now|[~～+()（）【】[\]:：·•\-–—])/gi;
 
   function isPriceContainerTextValid(fullText, matchedRaw) {
     if (!fullText || !matchedRaw) return false;

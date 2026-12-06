@@ -1,49 +1,57 @@
 (function (root) {
   'use strict';
 
+  // 5 组确定性数字格式预设（冻结字典驱动，不依赖跨环境 Intl 默认输出）
+  const FMT_EN = Object.freeze({ grouping: '3-3', group: ',', decimal: '.' });
+  const FMT_EU_DOT = Object.freeze({ grouping: '3-3', group: '.', decimal: ',' });
+  const FMT_EU_SPACE = Object.freeze({ grouping: '3-3', group: '\u00A0', decimal: ',' });
+  const FMT_CH = Object.freeze({ grouping: '3-3', group: "'", decimal: '.' });
+  const FMT_IN = Object.freeze({ grouping: '2-2-3', group: ',', decimal: '.' });
+
   /**
    * 35 种全球主流及高频外币统一元数据字典
    * - symbol: 强制消歧符号（CNY -> CN¥, JPY -> JP¥, HKD -> HK$, TWD -> NT$, SGD -> S$, CAD -> CA$, AUD -> AU$, NZD -> NZ$, MXN -> MX$, CLP -> CLP$）
    * - flag: Unicode 旗帜 Emoji；regionCode: Windows 无彩色旗帜兜底双字母区码
    * - decimals: 常规展示小数位（JPY/KRW/CLP/VND 为 0，其余为 2）
+   * - numFmt: 确定性数字分隔符与小数点规范（FMT_EN / FMT_EU_DOT / FMT_EU_SPACE / FMT_CH / FMT_IN）
    * - zh: 中文识别关键词；zhUnitPostfix: 仅允许后置的中文单字单位（严禁前置防误报）
    */
   const ALL_CURRENCIES = [
-    { code: 'USD', symbol: '$', symSize: '12px', flag: '🇺🇸', regionCode: 'US', name: '美元', decimals: 2, popular: true, zh: ['美元', '美金', '美刀', '美圆'], zhUnitPostfix: ['刀'] },
-    { code: 'EUR', symbol: '€', symSize: '12px', flag: '🇪🇺', regionCode: 'EU', name: '欧元', decimals: 2, popular: true, zh: ['欧元', '欧圆'], zhUnitPostfix: ['欧'] },
-    { code: 'JPY', symbol: 'JP¥', symSize: '10px', flag: '🇯🇵', regionCode: 'JP', name: '日元', decimals: 0, popular: true, zh: ['日元', '日币', '日圆'], zhUnitPostfix: ['円'] },
-    { code: 'GBP', symbol: '£', symSize: '12px', flag: '🇬🇧', regionCode: 'GB', name: '英镑', decimals: 2, popular: true, zh: ['英镑'], zhUnitPostfix: ['镑'] },
-    { code: 'CNY', symbol: 'CN¥', symSize: '10px', flag: '🇨🇳', regionCode: 'CN', name: '人民币', decimals: 2, popular: true, zh: ['人民币', '人名币', 'RMB'], zhUnitPostfix: [] },
-    { code: 'HKD', symbol: 'HK$', symSize: '10px', flag: '🇭🇰', regionCode: 'HK', name: '港币', decimals: 2, popular: true, zh: ['港币', '港元'], zhUnitPostfix: [] },
-    { code: 'TWD', symbol: 'NT$', symSize: '10px', flag: '🇹🇼', regionCode: 'TW', name: '新台币', decimals: 2, popular: false, zh: ['新台币', '台币'], zhUnitPostfix: [] },
-    { code: 'KRW', symbol: '₩', symSize: '12px', flag: '🇰🇷', regionCode: 'KR', name: '韩元', decimals: 0, popular: false, zh: ['韩元', '韩币'], zhUnitPostfix: [] },
-    { code: 'TRY', symbol: '₺', symSize: '12px', flag: '🇹🇷', regionCode: 'TR', name: '土耳其里拉', decimals: 2, popular: true, zh: ['土耳其里拉', '里拉'], zhUnitPostfix: [] },
-    { code: 'EGP', symbol: 'E£', symSize: '11px', flag: '🇪🇬', regionCode: 'EG', name: '埃及镑', decimals: 2, popular: true, zh: ['埃及镑'], zhUnitPostfix: [] },
-    { code: 'CLP', symbol: 'CLP$', symSize: '9.5px', flag: '🇨🇱', regionCode: 'CL', name: '智利比索', decimals: 0, popular: true, zh: ['智利比索'], zhUnitPostfix: [] },
-    { code: 'PHP', symbol: '₱', symSize: '12px', flag: '🇵🇭', regionCode: 'PH', name: '菲律宾比索', decimals: 2, popular: true, zh: ['菲律宾比索'], zhUnitPostfix: [] },
-    { code: 'THB', symbol: '฿', symSize: '12px', flag: '🇹🇭', regionCode: 'TH', name: '泰铢', decimals: 2, popular: true, zh: ['泰铢'], zhUnitPostfix: [] },
-    { code: 'SGD', symbol: 'S$', symSize: '11px', flag: '🇸🇬', regionCode: 'SG', name: '新加坡元', decimals: 2, popular: false, zh: ['新加坡元', '新币'], zhUnitPostfix: [] },
-    { code: 'CAD', symbol: 'CA$', symSize: '10px', flag: '🇨🇦', regionCode: 'CA', name: '加元', decimals: 2, popular: false, zh: ['加元', '加拿大元'], zhUnitPostfix: [] },
-    { code: 'AUD', symbol: 'AU$', symSize: '10px', flag: '🇦🇺', regionCode: 'AU', name: '澳元', decimals: 2, popular: false, zh: ['澳元', '澳大利亚元'], zhUnitPostfix: [] },
-    { code: 'RUB', symbol: '₽', symSize: '12px', flag: '🇷🇺', regionCode: 'RU', name: '俄罗斯卢布', decimals: 2, popular: false, zh: ['俄罗斯卢布', '卢布'], zhUnitPostfix: [] },
-    { code: 'INR', symbol: '₹', symSize: '12px', flag: '🇮🇳', regionCode: 'IN', name: '印度卢比', decimals: 2, popular: false, zh: ['印度卢比', '卢比'], zhUnitPostfix: [] },
-    { code: 'BRL', symbol: 'R$', symSize: '11px', flag: '🇧🇷', regionCode: 'BR', name: '巴西雷亚尔', decimals: 2, popular: false, zh: ['巴西雷亚尔', '雷亚尔'], zhUnitPostfix: [] },
-    { code: 'MXN', symbol: 'MX$', symSize: '10px', flag: '🇲🇽', regionCode: 'MX', name: '墨西哥比索', decimals: 2, popular: false, zh: ['墨西哥比索'], zhUnitPostfix: [] },
-    { code: 'VND', symbol: '₫', symSize: '12px', flag: '🇻🇳', regionCode: 'VN', name: '越南盾', decimals: 0, popular: false, zh: ['越南盾'], zhUnitPostfix: [] },
-    { code: 'AED', symbol: 'AED', symSize: '10px', flag: '🇦🇪', regionCode: 'AE', name: '阿联酋迪拉姆', decimals: 2, popular: false, zh: ['阿联酋迪拉姆', '迪拉姆'], zhUnitPostfix: [] },
-    { code: 'SAR', symbol: 'SAR', symSize: '10px', flag: '🇸🇦', regionCode: 'SA', name: '沙特里亚尔', decimals: 2, popular: false, zh: ['沙特里亚尔'], zhUnitPostfix: [] },
-    { code: 'CHF', symbol: 'CHF', symSize: '10px', flag: '🇨🇭', regionCode: 'CH', name: '瑞士法郎', decimals: 2, popular: false, zh: ['瑞士法郎', '法郎'], zhUnitPostfix: [] },
-    { code: 'SEK', symbol: 'kr', symSize: '11px', flag: '🇸🇪', regionCode: 'SE', name: '瑞典克朗', decimals: 2, popular: false, zh: ['瑞典克朗'], zhUnitPostfix: [] },
-    { code: 'NOK', symbol: 'kr', symSize: '11px', flag: '🇳🇴', regionCode: 'NO', name: '挪威克朗', decimals: 2, popular: false, zh: ['挪威克朗'], zhUnitPostfix: [] },
-    { code: 'DKK', symbol: 'kr', symSize: '11px', flag: '🇩🇰', regionCode: 'DK', name: '丹麦克朗', decimals: 2, popular: false, zh: ['丹麦克朗'], zhUnitPostfix: [] },
-    { code: 'NZD', symbol: 'NZ$', symSize: '10px', flag: '🇳🇿', regionCode: 'NZ', name: '新西兰元', decimals: 2, popular: false, zh: ['新西兰元', '纽币'], zhUnitPostfix: [] },
-    { code: 'IDR', symbol: 'Rp', symSize: '11px', flag: '🇮🇩', regionCode: 'ID', name: '印尼卢比', decimals: 2, popular: false, zh: ['印尼卢比'], zhUnitPostfix: [] },
-    { code: 'MYR', symbol: 'RM', symSize: '11px', flag: '🇲🇾', regionCode: 'MY', name: '马来西亚林吉特', decimals: 2, popular: false, zh: ['马来西亚林吉特', '林吉特', '令吉', '马币'], zhUnitPostfix: [] },
-    { code: 'ZAR', symbol: 'R', symSize: '12px', flag: '🇿🇦', regionCode: 'ZA', name: '南非兰特', decimals: 2, popular: false, zh: ['南非兰特', '兰特'], zhUnitPostfix: [] },
-    { code: 'PLN', symbol: 'zł', symSize: '11px', flag: '🇵🇱', regionCode: 'PL', name: '波兰兹罗提', decimals: 2, popular: false, zh: ['波兰兹罗提'], zhUnitPostfix: [] },
-    { code: 'CZK', symbol: 'Kč', symSize: '11px', flag: '🇨🇿', regionCode: 'CZ', name: '捷克克朗', decimals: 2, popular: false, zh: ['捷克克朗'], zhUnitPostfix: [] },
-    { code: 'ILS', symbol: '₪', symSize: '12px', flag: '🇮🇱', regionCode: 'IL', name: '以色列新谢克尔', decimals: 2, popular: false, zh: ['以色列新谢克尔'], zhUnitPostfix: [] },
-    { code: 'HUF', symbol: 'Ft', symSize: '11px', flag: '🇭🇺', regionCode: 'HU', name: '匈牙利福林', decimals: 2, popular: false, zh: ['匈牙利福林'], zhUnitPostfix: [] }
+    { code: 'USD', symbol: '$', symSize: '12px', flag: '🇺🇸', regionCode: 'US', name: '美元', decimals: 2, numFmt: FMT_EN, popular: true, zh: ['美元', '美金', '美刀', '美圆'], zhUnitPostfix: ['刀'] },
+    { code: 'EUR', symbol: '€', symSize: '12px', flag: '🇪🇺', regionCode: 'EU', name: '欧元', decimals: 2, numFmt: FMT_EU_DOT, popular: true, zh: ['欧元', '欧圆'], zhUnitPostfix: ['欧'] },
+    { code: 'JPY', symbol: 'JP¥', symSize: '10px', flag: '🇯🇵', regionCode: 'JP', name: '日元', decimals: 0, numFmt: FMT_EN, popular: true, zh: ['日元', '日币', '日圆'], zhUnitPostfix: ['円'] },
+    { code: 'GBP', symbol: '£', symSize: '12px', flag: '🇬🇧', regionCode: 'GB', name: '英镑', decimals: 2, numFmt: FMT_EN, popular: true, zh: ['英镑'], zhUnitPostfix: ['镑'] },
+    { code: 'CNY', symbol: 'CN¥', symSize: '10px', flag: '🇨🇳', regionCode: 'CN', name: '人民币', decimals: 2, numFmt: FMT_EN, popular: true, zh: ['人民币', '人名币', 'RMB'], zhUnitPostfix: [] },
+    { code: 'HKD', symbol: 'HK$', symSize: '10px', flag: '🇭🇰', regionCode: 'HK', name: '港币', decimals: 2, numFmt: FMT_EN, popular: true, zh: ['港币', '港元'], zhUnitPostfix: [] },
+    { code: 'TWD', symbol: 'NT$', symSize: '10px', flag: '🇹🇼', regionCode: 'TW', name: '新台币', decimals: 2, numFmt: FMT_EN, popular: false, zh: ['新台币', '台币'], zhUnitPostfix: [] },
+    { code: 'KRW', symbol: '₩', symSize: '12px', flag: '🇰🇷', regionCode: 'KR', name: '韩元', decimals: 0, numFmt: FMT_EN, popular: false, zh: ['韩元', '韩币'], zhUnitPostfix: [] },
+    { code: 'TRY', symbol: '₺', symSize: '12px', flag: '🇹🇷', regionCode: 'TR', name: '土耳其里拉', decimals: 2, numFmt: FMT_EU_DOT, popular: true, zh: ['土耳其里拉', '里拉'], zhUnitPostfix: [] },
+    { code: 'EGP', symbol: 'E£', symSize: '11px', flag: '🇪🇬', regionCode: 'EG', name: '埃及镑', decimals: 2, numFmt: FMT_EN, popular: true, zh: ['埃及镑'], zhUnitPostfix: [] },
+    { code: 'CLP', symbol: 'CLP$', symSize: '9.5px', flag: '🇨🇱', regionCode: 'CL', name: '智利比索', decimals: 0, numFmt: FMT_EU_DOT, popular: true, zh: ['智利比索'], zhUnitPostfix: [] },
+    { code: 'PHP', symbol: '₱', symSize: '12px', flag: '🇵🇭', regionCode: 'PH', name: '菲律宾比索', decimals: 2, numFmt: FMT_EN, popular: true, zh: ['菲律宾比索'], zhUnitPostfix: [] },
+    { code: 'THB', symbol: '฿', symSize: '12px', flag: '🇹🇭', regionCode: 'TH', name: '泰铢', decimals: 2, numFmt: FMT_EN, popular: true, zh: ['泰铢'], zhUnitPostfix: [] },
+    { code: 'SGD', symbol: 'S$', symSize: '11px', flag: '🇸🇬', regionCode: 'SG', name: '新加坡元', decimals: 2, numFmt: FMT_EN, popular: false, zh: ['新加坡元', '新币'], zhUnitPostfix: [] },
+    { code: 'CAD', symbol: 'CA$', symSize: '10px', flag: '🇨🇦', regionCode: 'CA', name: '加元', decimals: 2, numFmt: FMT_EN, popular: false, zh: ['加元', '加拿大元'], zhUnitPostfix: [] },
+    { code: 'AUD', symbol: 'AU$', symSize: '10px', flag: '🇦🇺', regionCode: 'AU', name: '澳元', decimals: 2, numFmt: FMT_EN, popular: false, zh: ['澳元', '澳大利亚元'], zhUnitPostfix: [] },
+    { code: 'RUB', symbol: '₽', symSize: '12px', flag: '🇷🇺', regionCode: 'RU', name: '俄罗斯卢布', decimals: 2, numFmt: FMT_EU_SPACE, popular: false, zh: ['俄罗斯卢布', '卢布'], zhUnitPostfix: [] },
+    { code: 'INR', symbol: '₹', symSize: '12px', flag: '🇮🇳', regionCode: 'IN', name: '印度卢比', decimals: 2, numFmt: FMT_IN, popular: false, zh: ['印度卢比', '卢比'], zhUnitPostfix: [] },
+    { code: 'BRL', symbol: 'R$', symSize: '11px', flag: '🇧🇷', regionCode: 'BR', name: '巴西雷亚尔', decimals: 2, numFmt: FMT_EU_DOT, popular: false, zh: ['巴西雷亚尔', '雷亚尔'], zhUnitPostfix: [] },
+    { code: 'MXN', symbol: 'MX$', symSize: '10px', flag: '🇲🇽', regionCode: 'MX', name: '墨西哥比索', decimals: 2, numFmt: FMT_EN, popular: false, zh: ['墨西哥比索'], zhUnitPostfix: [] },
+    { code: 'VND', symbol: '₫', symSize: '12px', flag: '🇻🇳', regionCode: 'VN', name: '越南盾', decimals: 0, numFmt: FMT_EU_DOT, popular: false, zh: ['越南盾'], zhUnitPostfix: [] },
+    { code: 'AED', symbol: 'AED', symSize: '10px', flag: '🇦🇪', regionCode: 'AE', name: '阿联酋迪拉姆', decimals: 2, numFmt: FMT_EN, popular: false, zh: ['阿联酋迪拉姆', '迪拉姆'], zhUnitPostfix: [] },
+    { code: 'SAR', symbol: 'SAR', symSize: '10px', flag: '🇸🇦', regionCode: 'SA', name: '沙特里亚尔', decimals: 2, numFmt: FMT_EN, popular: false, zh: ['沙特里亚尔'], zhUnitPostfix: [] },
+    { code: 'CHF', symbol: 'CHF', symSize: '10px', flag: '🇨🇭', regionCode: 'CH', name: '瑞士法郎', decimals: 2, numFmt: FMT_CH, popular: false, zh: ['瑞士法郎', '法郎'], zhUnitPostfix: [] },
+    { code: 'SEK', symbol: 'kr', symSize: '11px', flag: '🇸🇪', regionCode: 'SE', name: '瑞典克朗', decimals: 2, numFmt: FMT_EU_SPACE, popular: false, zh: ['瑞典克朗'], zhUnitPostfix: [] },
+    { code: 'NOK', symbol: 'kr', symSize: '11px', flag: '🇳🇴', regionCode: 'NO', name: '挪威克朗', decimals: 2, numFmt: FMT_EU_SPACE, popular: false, zh: ['挪威克朗'], zhUnitPostfix: [] },
+    { code: 'DKK', symbol: 'kr', symSize: '11px', flag: '🇩🇰', regionCode: 'DK', name: '丹麦克朗', decimals: 2, numFmt: FMT_EU_DOT, popular: false, zh: ['丹麦克朗'], zhUnitPostfix: [] },
+    { code: 'NZD', symbol: 'NZ$', symSize: '10px', flag: '🇳🇿', regionCode: 'NZ', name: '新西兰元', decimals: 2, numFmt: FMT_EN, popular: false, zh: ['新西兰元', '纽币'], zhUnitPostfix: [] },
+    { code: 'IDR', symbol: 'Rp', symSize: '11px', flag: '🇮🇩', regionCode: 'ID', name: '印尼卢比', decimals: 2, numFmt: FMT_EU_DOT, popular: false, zh: ['印尼卢比'], zhUnitPostfix: [] },
+    { code: 'MYR', symbol: 'RM', symSize: '11px', flag: '🇲🇾', regionCode: 'MY', name: '马来西亚林吉特', decimals: 2, numFmt: FMT_EN, popular: false, zh: ['马来西亚林吉特', '林吉特', '令吉', '马币'], zhUnitPostfix: [] },
+    { code: 'ZAR', symbol: 'R', symSize: '12px', flag: '🇿🇦', regionCode: 'ZA', name: '南非兰特', decimals: 2, numFmt: FMT_EU_SPACE, popular: false, zh: ['南非兰特', '兰特'], zhUnitPostfix: [] },
+    { code: 'PLN', symbol: 'zł', symSize: '11px', flag: '🇵🇱', regionCode: 'PL', name: '波兰兹罗提', decimals: 2, numFmt: FMT_EU_SPACE, popular: false, zh: ['波兰兹罗提'], zhUnitPostfix: [] },
+    { code: 'CZK', symbol: 'Kč', symSize: '11px', flag: '🇨🇿', regionCode: 'CZ', name: '捷克克朗', decimals: 2, numFmt: FMT_EU_SPACE, popular: false, zh: ['捷克克朗'], zhUnitPostfix: [] },
+    { code: 'ILS', symbol: '₪', symSize: '12px', flag: '🇮🇱', regionCode: 'IL', name: '以色列新谢克尔', decimals: 2, numFmt: FMT_EN, popular: false, zh: ['以色列新谢克尔'], zhUnitPostfix: [] },
+    { code: 'HUF', symbol: 'Ft', symSize: '11px', flag: '🇭🇺', regionCode: 'HU', name: '匈牙利福林', decimals: 2, numFmt: FMT_EU_SPACE, popular: false, zh: ['匈牙利福林'], zhUnitPostfix: [] }
   ];
 
   // v1.5.0 单一 35 币种默认优先序（首行 USD/EUR/JPY/CNY/GBP，前 11 项默认 2 行全覆盖高频）
@@ -188,10 +196,18 @@
       regionCode: 'GL',
       name: String(code || '美元'),
       decimals: 2,
+      numFmt: FMT_EN,
       popular: false,
       zh: [],
       zhUnitPostfix: []
     };
+  }
+
+  function numberFormatOf(code) {
+    if (isValidCurrency(code) && CURRENCY_DICT[code].numFmt) {
+      return CURRENCY_DICT[code].numFmt;
+    }
+    return FMT_EN;
   }
 
   function symbolOf(code) {
@@ -435,24 +451,86 @@
   }
 
   /**
-   * 格式化金额（严防科学计数法 e+，启用千分位）
+   * 格式化金额（严防科学计数法 e+，强制千分位分组，支持 5 组确定性地区分隔符）
+   * 兼容签名：
+   * - fmtAmount(n) / fmtAmount(n, digits) -> 默认 FMT_EN + digits ?? 2
+   * - fmtAmount(n, code) -> 按 code 的 numFmt 与 decimals
+   * - fmtAmount(n, { code, digits, group, decimal, grouping }) -> 允许按需覆盖
    */
-  function fmtAmount(n, digits) {
-    const d = typeof digits === 'number' ? digits : 2;
+  function fmtAmount(n, digitsOrOpts) {
     if (!Number.isFinite(n)) return '—';
-    const fixed = n.toFixed(d);
-    const parts = fixed.split('.');
-    const intPart = parts[0].replace(/\B(?=(\d{3})+(?!\d))/g, ',');
-    return parts.length > 1 ? `${intPart}.${parts[1]}` : intPart;
+
+    let code = null;
+    let baseFmt = FMT_EN;
+    let d = 2;
+    let groupSep = baseFmt.group;
+    let decimalSep = baseFmt.decimal;
+    let grouping = baseFmt.grouping;
+
+    if (typeof digitsOrOpts === 'number') {
+      d = digitsOrOpts;
+    } else if (typeof digitsOrOpts === 'string') {
+      code = digitsOrOpts;
+      baseFmt = numberFormatOf(code);
+      groupSep = baseFmt.group;
+      decimalSep = baseFmt.decimal;
+      grouping = baseFmt.grouping;
+      d = decimalsOf(code);
+    } else if (digitsOrOpts && typeof digitsOrOpts === 'object') {
+      code = typeof digitsOrOpts.code === 'string' ? digitsOrOpts.code : null;
+      baseFmt = code ? numberFormatOf(code) : FMT_EN;
+      groupSep = typeof digitsOrOpts.group === 'string' ? digitsOrOpts.group : baseFmt.group;
+      decimalSep = typeof digitsOrOpts.decimal === 'string' ? digitsOrOpts.decimal : baseFmt.decimal;
+      grouping = typeof digitsOrOpts.grouping === 'string' ? digitsOrOpts.grouping : baseFmt.grouping;
+      d = typeof digitsOrOpts.digits === 'number'
+        ? digitsOrOpts.digits
+        : (code ? decimalsOf(code) : 2);
+    }
+
+    const safeDigits = Number.isInteger(d) && d >= 0 ? Math.min(20, d) : 2;
+    const absFixed = Math.abs(n).toFixed(safeDigits);
+    const isNeg = n < 0 && Number(absFixed) !== 0;
+
+    const parts = absFixed.split('.');
+    const intRaw = parts[0];
+    let groupedInt;
+    if (grouping === '2-2-3' && intRaw.length > 3) {
+      const head = intRaw.slice(0, -3).replace(/\B(?=(\d{2})+(?!\d))/g, () => groupSep);
+      const tail = intRaw.slice(-3);
+      groupedInt = `${head}${groupSep}${tail}`;
+    } else {
+      groupedInt = intRaw.replace(/\B(?=(\d{3})+(?!\d))/g, () => groupSep);
+    }
+
+    const body = parts.length > 1 ? `${groupedInt}${decimalSep}${parts[1]}` : groupedInt;
+    return isNeg ? `-${body}` : body;
   }
 
-  function fmtRate(rate) {
+  /**
+   * 格式化汇率（保持 <0.01->5 / <0.1->4 / >=0.1->2 精度不被 0 位币种截断，分隔符跟随目标币种）
+   */
+  function fmtRate(rate, codeOrOpts) {
     if (!Number.isFinite(rate)) return '—';
-    const digits = rate < 0.01 ? 5 : (rate < 0.1 ? 4 : 2);
-    return fmtAmount(rate, digits);
+    const defaultDigits = rate < 0.01 ? 5 : (rate < 0.1 ? 4 : 2);
+    if (codeOrOpts === undefined || codeOrOpts === null) {
+      return fmtAmount(rate, defaultDigits);
+    }
+    if (typeof codeOrOpts === 'string') {
+      return fmtAmount(rate, { code: codeOrOpts, digits: defaultDigits });
+    }
+    if (typeof codeOrOpts === 'object') {
+      const digits = typeof codeOrOpts.digits === 'number' ? codeOrOpts.digits : defaultDigits;
+      return fmtAmount(rate, Object.assign({}, codeOrOpts, { digits }));
+    }
+    return fmtAmount(rate, defaultDigits);
   }
 
   const api = {
+    FMT_EN,
+    FMT_EU_DOT,
+    FMT_EU_SPACE,
+    FMT_CH,
+    FMT_IN,
     ALL_CURRENCIES,
     CURRENCY_DICT,
     DEFAULT_POPULAR_ORDER,
@@ -473,6 +551,7 @@
     regionCodeOf,
     nameOf,
     decimalsOf,
+    numberFormatOf,
     symLenTier,
     shouldUseRegionBadge,
     createFlagEl,

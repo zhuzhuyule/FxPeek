@@ -156,7 +156,7 @@
   function populateBadgeContent(badge, info) {
     const tgtCur = FXC.findCurrency(targetCurrency);
     const converted = FXC.convertAmount(rates, info.value, info.code, targetCurrency);
-    const formattedVal = FXC.fmtAmount(converted, tgtCur.decimals);
+    const formattedVal = FXC.fmtAmount(converted, { code: tgtCur.code });
 
     badge.textContent = '';
 
@@ -934,7 +934,7 @@
 
       const isSame = activeCode === targetCurrency;
       const converted = isSame ? info.value : FXC.convertAmount(rates, info.value, activeCode, targetCurrency);
-      const formattedVal = FXC.fmtAmount(converted, tgtCur.decimals);
+      const formattedVal = FXC.fmtAmount(converted, { code: tgtCur.code });
 
       mainValEl.textContent = formattedVal;
 
@@ -942,7 +942,7 @@
         subEl.textContent = `源与目标币种相同（1:1） · ${rateDate}`;
       } else {
         const unitRate = FXC.getExchangeRate(rates, activeCode, targetCurrency);
-        subEl.textContent = `1 ${activeCode} ≈ ${FXC.fmtRate(unitRate)} ${targetCurrency} (${tgtCur.name}) · ${rateDate}`;
+        subEl.textContent = `1 ${activeCode} ≈ ${FXC.fmtRate(unitRate, { code: targetCurrency })} ${targetCurrency} (${tgtCur.name}) · ${rateDate}`;
       }
 
       if (cnyBtn) cnyBtn.classList.toggle('active', activeCode === 'CNY');
@@ -951,7 +951,8 @@
 
       copyBtn.onclick = () => {
         if (navigator.clipboard && navigator.clipboard.writeText) {
-          navigator.clipboard.writeText(formattedVal).then(() => {
+          // §2.5 所见即所得：仅将 NBSP(U+00A0) 规范化为 ASCII 空格(U+0020)
+          navigator.clipboard.writeText(formattedVal.replace(/\u00A0/g, ' ')).then(() => {
             copyBtn.textContent = '✓ 已复制';
             copyBtn.classList.add('copied');
             if (copyTimer) clearTimeout(copyTimer);

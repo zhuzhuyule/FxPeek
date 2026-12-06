@@ -3,6 +3,24 @@
 
   const FXCurrencies = root.FXCurrencies || (typeof require === 'function' ? require('./currencies.js') : null);
 
+  /**
+   * FXPEEK-I18N-NUMFMT：运行时惰性取 FXParser。
+   * manifest/popup.html 加载顺序为 currencies -> storage -> parser，
+   * 严禁在顶部一次性捕获（浏览器态顶部时 FXParser 尚未挂载）。
+   */
+  function getFxParser() {
+    return root.FXParser || null;
+  }
+
+  /**
+   * 解析器缺位兜底（理论不可达：全部调用方均先于本文件加载 parser.js）
+   */
+  function legacyParseInputNumber(s) {
+    const cleaned = String(s == null ? '' : s).replace(/[\s\u00A0\u202F'\u2019\u2018]/g, '');
+    if (!/^\d+(?:[.,]\d{1,5})?$/.test(cleaned)) return null;
+    return Number(cleaned.replace(',', '.'));
+  }
+
   const KEYS = {
     CACHE: 'fx-cache',
     LAST: 'fx-last',
@@ -626,33 +644,36 @@
   }
 
   /**
-   * 新增常用价校验
+   * 新增常用价校验（FXPEEK-I18N-NUMFMT：接入 parseLocalizedNumber，
+   * 支持逗号小数/本地千分位/瑞郎撇号/印度分组，根治 "19,99" 被放大为 1999）
    */
-  function validateAndAddCustomAmount(list, rawInput) {
+  function validateAndAddCustomAmount(list, rawInput, currencyHint) {
     const current = Array.isArray(list) ? list.slice() : [];
     if (current.length >= MAX_CUSTOM_AMOUNTS) {
       return { ok: false, reason: 'limit', message: `最多添加 ${MAX_CUSTOM_AMOUNTS} 个常用价` };
     }
-    const cleaned = String(rawInput == null ? '' : rawInput).replace(/[\s,]/g, '');
-    if (!cleaned) {
+    const raw = String(rawInput == null ? '' : rawInput).trim();
+    if (!raw) {
       return { ok: false, reason: 'empty', message: '请输入有效金额' };
     }
-    if (!/^\d+(?:\.\d+)?$/.test(cleaned)) {
+    const parser = getFxParser();
+    const parsed = parser && typeof parser.parseLocalizedNumber === 'function'
+      ? parser.parseLocalizedNumber(raw, currencyHint)
+      : legacyParseInputNumber(raw);
+    if (parsed === null || !Number.isFinite(parsed) || parsed <= 0) {
       return { ok: false, reason: 'invalid', message: '仅支持正数金额' };
     }
-    const dotIdx = cleaned.indexOf('.');
-    if (dotIdx !== -1 && cleaned.length - dotIdx - 1 > 2) {
+    const rounded = Number(parsed.toFixed(2));
+    if (Math.abs(rounded - parsed) > 1e-9) {
       return { ok: false, reason: 'decimals', message: '最多支持 2 位小数' };
     }
-    const intPart = dotIdx === -1 ? cleaned : cleaned.slice(0, dotIdx);
-    const trimmedInt = intPart.replace(/^0+/, '') || '0';
-    if (trimmedInt.length > 9) {
+    if (Math.floor(parsed) > MAX_CUSTOM_AMOUNT_VALUE) {
       return { ok: false, reason: 'range', message: '金额超出上限（最大 999,999,999）' };
     }
-    const val = Number(cleaned);
-    if (!Number.isFinite(val) || val < MIN_CUSTOM_AMOUNT_VALUE || val > MAX_CUSTOM_AMOUNT_VALUE) {
+    if (parsed < MIN_CUSTOM_AMOUNT_VALUE || parsed > MAX_CUSTOM_AMOUNT_VALUE) {
       return { ok: false, reason: 'range', message: '金额须在 0.01 ~ 999,999,999 之间' };
     }
+    const val = Number(parsed.toFixed(2));
     const existing = current.find((x) => Math.abs(x - val) < 1e-9);
     if (existing !== undefined) {
       return { ok: false, reason: 'duplicate', existingValue: existing, message: '该常用价已存在' };
@@ -698,44 +719,45 @@
   }
 
   /**
-   * 边界 E4：主输入框净化（拦截 - + e E，上限 99,999,999,999，最多 4 位小数）
+   * 边界 E4：主输入框净化（FXPEEK-I18N-NUMFMT 升级）
+   * - 新增 currencyHint 参：按当前源币种小数符/分组符规则求值，保留合法逗号/点/撇号/空格；
+   * - 严禁改写用户已键入的合法文本（零光标跳动），仅剥离非法字符；
+   * - 末尾孤立分隔符（如 19, / 19. / 19'）临时按整数求值且不改写输入文本；
+   * - 上限 99,999,999,999 钳位（拦截 - + e E 由字符白名单与 keydown 共同保证）。
    */
-  function sanitizeMainAmountInput(rawStr) {
-    let s = String(rawStr == null ? '' : rawStr);
-    s = s.replace(/[\s,]/g, '').replace(/[^0-9.]/g, '');
-    if (!s) return { text: '', value: null, clamped: false };
+  function sanitizeMainAmountInput(rawStr, currencyHint) {
+    const s0 = String(rawStr == null ? '' : rawStr)
+      .replace(/[^0-9.,'\u2019\u2018\s\u00A0\u202F]/g, '');
+    if (!s0.trim()) return { text: '', value: null, clamped: false };
 
-    const firstDot = s.indexOf('.');
-    if (firstDot !== -1) {
-      const before = s.slice(0, firstDot);
-      const after = s.slice(firstDot + 1).replace(/\./g, '').slice(0, 4);
-      s = `${before || '0'}.${after}`;
+    const parser = getFxParser();
+    const parseWith = (input) => (parser && typeof parser.parseLocalizedNumber === 'function'
+      ? parser.parseLocalizedNumber(input, currencyHint)
+      : legacyParseInputNumber(input));
+
+    let value = parseWith(s0);
+    if (value === null && /[.,'\u2019\u2018\u00A0\u202F]$/.test(s0)) {
+      value = parseWith(s0.slice(0, -1));
     }
 
-    if (s.indexOf('.') === -1) {
-      s = s.replace(/^0+(?=\d)/, '');
-    } else {
-      const parts = s.split('.');
-      s = `${parts[0].replace(/^0+(?=\d)/, '') || '0'}.${parts[1]}`;
+    if (value === null) {
+      // 残缺/非法串：文本原样保留（输入态不翻写），数值按无效处理由上层回退上次有效金额
+      return { text: s0, value: null, clamped: false };
     }
 
-    const intPart = s.split('.')[0];
-    if (intPart.length > 11) {
+    if (value > MAX_AMOUNT) {
       return { text: String(MAX_AMOUNT), value: MAX_AMOUNT, clamped: true };
     }
-
-    const num = Number(s);
-    if (!Number.isFinite(num)) return { text: '', value: null, clamped: false };
-    if (num > MAX_AMOUNT) {
-      return { text: String(MAX_AMOUNT), value: MAX_AMOUNT, clamped: true };
-    }
-    return { text: s, value: num, clamped: false };
+    return { text: s0, value, clamped: false };
   }
 
   /**
-   * 边界 E5：粘贴文本智能净化（$1,299.50 / JP¥15,000 / 裸 ¥ 不猜源 / 非数字拒收）
+   * 边界 E5：粘贴文本智能净化（FXPEEK-I18N-NUMFMT 升级）
+   * - 新增 currencyHint 参并透传 parseLocalizedNumber（VND 下 1.299 -> 1299 等上下文消歧）；
+   * - 图形符号剥离集扩至全部 35 币种符号；白名单放行撇号/空格（1'299.50 / 1 299,50）；
+   * - 严禁末尾无脑 replace(/[\s,]/g, '') 兜底（根治 "19,99" 粘贴被放大 100×）。
    */
-  function parsePastedAmountAndCurrency(rawText, parserApi) {
+  function parsePastedAmountAndCurrency(rawText, parserApi, currencyHint) {
     const text = String(rawText == null ? '' : rawText).trim();
     if (!text) return { ok: false, reason: 'empty' };
 
@@ -759,9 +781,9 @@
     }
 
     if (parserApi && typeof parserApi.parseLocalizedNumber === 'function') {
-      const cleanedNum = normalized.replace(/[¥$€£]/g, '').trim();
-      if (/^\d[\d.,\s\u00A0\u202F]*$/.test(cleanedNum)) {
-        const val = parserApi.parseLocalizedNumber(cleanedNum);
+      const cleanedNum = normalized.replace(/[¥$€£₩₺₱฿₽₹₫₪円]/g, '').trim();
+      if (/^\d[\d.,'\u2019\u2018\s\u00A0\u202F]*$/.test(cleanedNum)) {
+        const val = parserApi.parseLocalizedNumber(cleanedNum, currencyHint);
         if (val !== null && Number.isFinite(val) && val >= 0) {
           const clampedVal = Math.min(val, MAX_AMOUNT);
           return {
@@ -773,18 +795,6 @@
           };
         }
       }
-    }
-
-    const plain = normalized.replace(/[\s,]/g, '');
-    if (/^\d+(?:\.\d{1,4})?$/.test(plain)) {
-      const val = Math.min(Number(plain), MAX_AMOUNT);
-      return {
-        ok: true,
-        value: val,
-        text: val === 0 ? '0' : normalizeAmount(val),
-        currency: null,
-        bareYen: false
-      };
     }
 
     return { ok: false, reason: 'non_numeric', message: '粘贴内容不含有效金额' };

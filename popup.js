@@ -451,7 +451,7 @@
     const absPct = Math.abs(deltaPct);
     const deltaAmount = item.amount * (liveRate - baseRate);
     const toCur = FXC.findCurrency(item.to);
-    const fmtDiffAmt = FXC.fmtAmount(Math.abs(deltaAmount), toCur.decimals);
+    const fmtDiffAmt = FXC.fmtAmount(Math.abs(deltaAmount), { code: toCur.code });
 
     let dir = 'flat';
     if (deltaPct >= 0.01) dir = 'up';
@@ -960,6 +960,84 @@
     }
   }
 
+  // ---------- §2.4 输入框本地化编辑态/展示态转换（FXPEEK-I18N-NUMFMT） ----------
+  function amountActualDecLen(val) {
+    const dec = String(val).split('.')[1];
+    return Math.min(4, dec ? dec.length : 0);
+  }
+
+  /**
+   * 完整本地展示格式：digits = srcCur.decimals === 0 ? 实际小数位 : max(标准小数位, 实际小数位)
+   */
+  function formatAmountFullDisplay(val, code) {
+    const cur = FXC.findCurrency(code);
+    const actual = amountActualDecLen(val);
+    const digits = cur.decimals === 0 ? actual : Math.max(cur.decimals, actual);
+    return FXC.fmtAmount(val, { code, digits });
+  }
+
+  /**
+   * 失焦/回车/切币种/互换/回填后：输入框按当前源币种完整展示格式重排（数值 amount 语义不变）
+   */
+  function syncAmountInputFullDisplay() {
+    const inputEl = $('amountInput');
+    if (!inputEl) return;
+    if (amountInputText.trim() === '' || !Number.isFinite(amount)) return;
+    const formatted = formatAmountFullDisplay(amount, currency);
+    if (formatted === amountInputText) return;
+    amountInputText = formatted;
+    inputEl.value = amountInputText;
+  }
+
+  /**
+   * 获焦态：剥离当前源币种千分位分组符并折叠纯粹占位尾零（2.950,00 -> 2950 / 100.00 -> 100 / 1299,50 -> 1299,5），
+   * 按移除字符偏移映射光标，杜绝打字位漂移
+   */
+  function collapseAmountInputForEdit() {
+    const inputEl = $('amountInput');
+    if (!inputEl) return;
+    const srcVal = String(inputEl.value || '');
+    if (srcVal.trim() === '') return;
+
+    const fmt = FXC.numberFormatOf(currency);
+    const groupChar = fmt.group;
+    const isSpaceGroup = groupChar === '\u00A0' || groupChar === '\u202F';
+    const isGroupChar = (ch) => ch === groupChar || (isSpaceGroup && (ch === ' ' || ch === '\u00A0' || ch === '\u202F'));
+
+    const sel = typeof inputEl.selectionStart === 'number' ? inputEl.selectionStart : srcVal.length;
+    let collapsed = '';
+    let removedBefore = 0;
+    for (let i = 0; i < srcVal.length; i++) {
+      const ch = srcVal[i];
+      if (isGroupChar(ch)) {
+        if (i < sel) removedBefore++;
+        continue;
+      }
+      collapsed += ch;
+    }
+
+    const decSep = fmt.decimal;
+    const decIdx = collapsed.indexOf(decSep);
+    if (decIdx !== -1) {
+      const decPart = collapsed.slice(decIdx + decSep.length);
+      if (/^\d*$/.test(decPart)) {
+        const trimmed = decPart.replace(/0+$/, '');
+        collapsed = trimmed.length > 0
+          ? collapsed.slice(0, decIdx + decSep.length) + trimmed
+          : collapsed.slice(0, decIdx);
+      }
+    }
+
+    if (collapsed === srcVal) return;
+    inputEl.value = collapsed;
+    const nextSel = Math.max(0, sel - removedBefore);
+    try {
+      inputEl.setSelectionRange(nextSel, nextSel);
+    } catch (_) {
+      // 非可聚焦态忽略
+    }
+  }
+
   // ---------- 4 档字号自适应（输入框 & 结果区） ----------
   function applyAmountInputTier(text) {
     const inputEl = $('amountInput');
@@ -1040,7 +1118,7 @@
     }
 
     const converted = FXC.convertAmount(rates, amount, currency, effectiveThirdCurrency);
-    const formatted = FXC.fmtAmount(converted, thirdCur.decimals);
+    const formatted = FXC.fmtAmount(converted, { code: thirdCur.code });
     const isThirdStale = staleCodes.includes(currency) || staleCodes.includes(effectiveThirdCurrency);
     if (valEl) {
       valEl.textContent = formatted;
@@ -1104,7 +1182,7 @@
       delete copyBtn.dataset.copyVal;
     } else {
       const converted = isSame ? amount : FXC.convertAmount(rates, amount, currency, targetCurrency);
-      const formatted = FXC.fmtAmount(converted, tgtCur.decimals);
+      const formatted = FXC.fmtAmount(converted, { code: tgtCur.code });
       valEl.textContent = formatted;
       valEl.title = `${tgtCur.symbol} ${formatted} ${tgtCur.code}`;
       applyResultValueTier(formatted);
@@ -1117,7 +1195,7 @@
     } else {
       const oneRate = FXC.getExchangeRate(rates, currency, targetCurrency);
       const isStalePair = staleCodes.includes(currency) || staleCodes.includes(targetCurrency);
-      rateEl.textContent = `1 ${currency} = ${FXC.fmtRate(oneRate)} ${targetCurrency}` + (isStalePair ? ' · 缓存' : '');
+      rateEl.textContent = `1 ${currency} = ${FXC.fmtRate(oneRate, { code: targetCurrency })} ${targetCurrency}` + (isStalePair ? ' · 缓存' : '');
     }
 
     const swapBtn = $('swapBridgeBtn');
@@ -1180,11 +1258,12 @@
       const fromCur = FXC.findCurrency(item.from);
       const toCur = FXC.findCurrency(item.to);
       const liveConverted = FXC.convertAmount(rates, item.amount, item.from, item.to);
-      const fromDigits = Number.isInteger(item.amount)
+      // FXPEEK-I18N-NUMFMT：源金额按 item.from 本地格式（整数不抹 .00/,00），小数位至多 4 位
+      const fromDigits = fromCur.decimals === 0
         ? 0
-        : Math.min(2, (String(item.amount).split('.')[1] || '').length);
-      const formattedFrom = FXC.fmtAmount(item.amount, fromDigits);
-      const formattedTo = FXC.fmtAmount(liveConverted, toCur.decimals);
+        : Math.max(fromCur.decimals, Math.min(4, (String(item.amount).split('.')[1] || '').length));
+      const formattedFrom = FXC.fmtAmount(item.amount, { code: item.from, digits: fromDigits });
+      const formattedTo = FXC.fmtAmount(liveConverted, { code: toCur.code });
 
       const row = document.createElement('div');
       row.className = 'fx-recent-row' + (item.pinned ? ' is-pinned' : '');
@@ -1335,7 +1414,7 @@
           persistTargetCurrency();
         }
         amount = item.amount;
-        amountInputText = FXS.normalizeAmount(item.amount) || String(item.amount);
+        amountInputText = formatAmountFullDisplay(item.amount, currency);
         $('amountInput').value = amountInputText;
         persistLastSelection('popup', true);
         commitRecentRecord(amount, currency, targetCurrency);
@@ -1543,7 +1622,7 @@
     leftLbl.textContent = `Pin 时 ${FXS.formatMonthDayTime(item.pinnedAt)}`;
     const leftVal = document.createElement('span');
     leftVal.className = 'fx-trend-stat-val';
-    leftVal.textContent = `1=${FXC.fmtRate(delta.baseRate)} · ${toCur.symbol}${FXC.fmtAmount(pinnedConverted, toCur.decimals)}`;
+    leftVal.textContent = `1=${FXC.fmtRate(delta.baseRate, { code: item.to })} · ${toCur.symbol}${FXC.fmtAmount(pinnedConverted, { code: toCur.code })}`;
     leftCol.appendChild(leftLbl);
     leftCol.appendChild(leftVal);
 
@@ -1554,7 +1633,7 @@
     rightLbl.textContent = '当前实时';
     const rightVal = document.createElement('span');
     rightVal.className = 'fx-trend-stat-val';
-    rightVal.textContent = `1=${FXC.fmtRate(delta.liveRate)} · ${toCur.symbol}${FXC.fmtAmount(liveConverted, toCur.decimals)}`;
+    rightVal.textContent = `1=${FXC.fmtRate(delta.liveRate, { code: item.to })} · ${toCur.symbol}${FXC.fmtAmount(liveConverted, { code: toCur.code })}`;
     rightCol.appendChild(rightLbl);
     rightCol.appendChild(rightVal);
 
@@ -1763,7 +1842,7 @@
       'font-weight': '600',
       'text-anchor': anchorForX(maxX)
     });
-    highLabel.textContent = `高 ${FXC.fmtRate(dataMax)}`;
+    highLabel.textContent = `高 ${FXC.fmtRate(dataMax, { code: item.to })}`;
     svg.appendChild(highLabel);
 
     const lowLabel = createSvgEl('text', {
@@ -1774,7 +1853,7 @@
       'font-weight': '600',
       'text-anchor': anchorForX(minX)
     });
-    lowLabel.textContent = `低 ${FXC.fmtRate(dataMin)}`;
+    lowLabel.textContent = `低 ${FXC.fmtRate(dataMin, { code: item.to })}`;
     svg.appendChild(lowLabel);
 
     return svg;
@@ -2026,7 +2105,7 @@
 
   function applyCommonAmountValue(n) {
     amount = n;
-    amountInputText = String(n);
+    amountInputText = formatAmountFullDisplay(n, currency);
     $('amountInput').value = amountInputText;
     persistLastSelection('popup', true);
     if (currency !== targetCurrency) {
@@ -2098,8 +2177,9 @@
             pill.className = 'fx-amount-quick-pill' + (isDefaultChip ? '' : ' is-custom') + (isActive ? ' active' : '');
             pill.dataset.amount = String(n);
             pill.setAttribute('aria-pressed', isActive ? 'true' : 'false');
-            pill.title = `点击填入 ${n}`;
-            pill.textContent = String(n);
+            const pillText = FXC.fmtAmount(n, { code: currency, digits: (String(n).split('.')[1] || '').length });
+            pill.title = `点击填入 ${pillText}`;
+            pill.textContent = pillText;
             pill.addEventListener('click', () => applyCommonAmountValue(n));
             strip.appendChild(pill);
           }
@@ -2119,11 +2199,12 @@
 
       const chip = document.createElement('div');
       chip.className = 'fx-amount-chip' + (isDefaultChip ? '' : ' is-custom') + (isActive ? ' active' : '');
+      const chipText = FXC.fmtAmount(n, { code: currency, digits: (String(n).split('.')[1] || '').length });
       chip.dataset.amount = String(n);
       chip.tabIndex = 0;
       chip.setAttribute('role', 'button');
       chip.setAttribute('aria-pressed', isActive ? 'true' : 'false');
-      chip.title = `点击填入 ${n}`;
+      chip.title = `点击填入 ${chipText}`;
 
       if (flashVal !== undefined && Math.abs(n - flashVal) < 1e-9) {
         chip.classList.add('is-flash');
@@ -2132,7 +2213,7 @@
 
       const valSpan = document.createElement('span');
       valSpan.className = 'fx-chip-val';
-      valSpan.textContent = String(n);
+      valSpan.textContent = chipText;
 
       const delBtn = document.createElement('button');
       delBtn.type = 'button';
@@ -2328,11 +2409,13 @@
 
       const col1 = document.createElement('span');
       col1.className = 'fx-rates-num';
-      col1.textContent = FXC.fmtRate(oneRate);
+      col1.textContent = FXC.fmtRate(oneRate, { code: targetCurrency });
+      col1.title = `1 ${c.code} = ${col1.textContent} ${targetCurrency}`;
 
       const col100 = document.createElement('span');
       col100.className = 'fx-rates-num is-primary';
-      col100.textContent = FXC.fmtAmount(hundredRate, tgtCur.decimals);
+      col100.textContent = FXC.fmtAmount(hundredRate, { code: tgtCur.code });
+      col100.title = `${tgtCur.symbol}${col100.textContent}（100 ${c.code}）`;
 
       const pickRow = () => {
         selectSourceCurrency(c.code, true);
@@ -3143,6 +3226,7 @@
     const res = FXS.resolveCurrencyCollisionOnSourceChange(newCode, targetCurrency);
     currency = res.source;
     persistLastSelection('popup', true);
+    syncAmountInputFullDisplay();
     renderFocusCards();
     renderRatesList();
     if (recordDebounced && !res.isSame) {
@@ -3158,6 +3242,7 @@
     targetCurrency = res.target;
     persistTargetCurrency();
     persistLastSelection('popup', true);
+    syncAmountInputFullDisplay();
     renderAll();
     if (res.swapped) {
       showToast('源与目标币种已自动互换', '', 1800);
@@ -3205,6 +3290,7 @@
 
     // 重算全部视图（绝不改动 popularOrder，#quickMoreBtn 自动更新扩展态）
     renderAll();
+    syncAmountInputFullDisplay();
 
     const hasValidPositiveAmount =
       amountInputText.trim() !== '' &&
@@ -3640,11 +3726,17 @@
       }
       if (e.key === 'Enter') {
         flushPendingHistory();
+        syncAmountInputFullDisplay();
       }
     });
 
+    // 获焦态：去千分位与占位尾零（§2.4.1）
+    amountInput.addEventListener('focus', () => {
+      collapseAmountInputForEdit();
+    });
+
     amountInput.addEventListener('input', () => {
-      const sanitized = FXS.sanitizeMainAmountInput(amountInput.value);
+      const sanitized = FXS.sanitizeMainAmountInput(amountInput.value, currency);
       if (amountInput.value !== sanitized.text) {
         amountInput.value = sanitized.text;
       }
@@ -3675,12 +3767,13 @@
 
     amountInput.addEventListener('blur', () => {
       flushPendingHistory();
+      syncAmountInputFullDisplay();
     });
 
     amountInput.addEventListener('paste', (e) => {
       const rawText = (e.clipboardData && e.clipboardData.getData('text')) || '';
       if (!rawText) return;
-      const parsed = FXS.parsePastedAmountAndCurrency(rawText, FXP);
+      const parsed = FXS.parsePastedAmountAndCurrency(rawText, FXP, currency);
       if (!parsed.ok) {
         e.preventDefault();
         showToast(parsed.message || '粘贴内容不含有效金额', 'warn', 2000);
@@ -3688,13 +3781,16 @@
       }
       e.preventDefault();
       amount = parsed.value;
-      amountInputText = parsed.text;
-      amountInput.value = amountInputText;
 
       if (parsed.currency && FXC.isValidCurrency(parsed.currency)) {
         const res = FXS.resolveCurrencyCollisionOnSourceChange(parsed.currency, targetCurrency);
         currency = res.source;
       }
+
+      // 以当前（或新切换）源币种完整展示格式回填（§2.4.3）
+      amountInputText = amount === 0 ? '0' : formatAmountFullDisplay(amount, currency);
+      amountInput.value = amountInputText;
+
       persistLastSelection('popup', true);
       if (amount > 0 && currency !== targetCurrency) {
         commitRecentRecord(amount, currency, targetCurrency);
@@ -3888,7 +3984,8 @@
         const copyVal = thirdRefCopyBtn.dataset.copyVal;
         if (!copyVal || thirdRefCopyBtn.disabled) return;
         if (navigator.clipboard && navigator.clipboard.writeText) {
-          navigator.clipboard.writeText(copyVal).then(() => {
+          // §2.5 所见即所得：仅将 NBSP(U+00A0) 规范化为 ASCII 空格(U+0020)
+          navigator.clipboard.writeText(copyVal.replace(/\u00A0/g, ' ')).then(() => {
             thirdRefCopyBtn.classList.add('is-copied');
             if (thirdCopyTimer) clearTimeout(thirdCopyTimer);
             thirdCopyTimer = setTimeout(() => {
@@ -3937,7 +4034,8 @@
       const copyVal = btn.dataset.copyVal;
       if (!copyVal || btn.disabled) return;
       if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(copyVal).then(() => {
+        // §2.5 所见即所得：仅将 NBSP(U+00A0) 规范化为 ASCII 空格(U+0020)
+        navigator.clipboard.writeText(copyVal.replace(/\u00A0/g, ' ')).then(() => {
           btn.classList.add('is-copied');
           if (copyTimer) clearTimeout(copyTimer);
           copyTimer = setTimeout(() => {
@@ -4089,7 +4187,7 @@
             }
             if (typeof nextLast.amount === 'number' && Number.isFinite(nextLast.amount) && nextLast.amount >= 0) {
               amount = Math.min(nextLast.amount, FXS.MAX_AMOUNT);
-              amountInputText = amount === 0 ? '0' : (FXS.normalizeAmount(amount) || String(amount));
+              amountInputText = amount === 0 ? '0' : formatAmountFullDisplay(amount, currency);
               if (amountEl) amountEl.value = amountInputText;
             }
             needRenderAll = true;
@@ -4190,7 +4288,7 @@
       }
       if (typeof last.amount === 'number' && Number.isFinite(last.amount) && last.amount >= 0) {
         amount = Math.min(last.amount, FXS.MAX_AMOUNT);
-        amountInputText = amount === 0 ? '0' : (FXS.normalizeAmount(amount) || String(amount));
+        amountInputText = amount === 0 ? '0' : formatAmountFullDisplay(amount, currency);
       }
 
       if (
