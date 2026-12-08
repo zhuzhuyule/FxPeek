@@ -310,10 +310,38 @@
     </section>
   </main>
 
-  <!-- 5. 精简底栏（21px） -->
+  <!-- 5. 精简底栏与支持反馈微条 -->
   <footer class="fx-footer">
-    <span id="cacheTimeLine" class="fx-cache-time">汇率更新于 —（每日自动更新）</span>
-    <span id="footerSource" class="fx-footer-source" title="数据来源：open.er-api 全球多源与 Frankfurter（欧洲央行参考价）">ECB · 多源</span>
+    <div class="fx-footer-meta">
+      <span id="cacheTimeLine" class="fx-cache-time">汇率更新于 —（每日自动更新）</span>
+      <span id="footerSource" class="fx-footer-source" title="数据来源：open.er-api 全球多源与 Frankfurter（欧洲央行参考价）">ECB · 多源</span>
+    </div>
+    <nav class="fx-support-bar" aria-label="支持与反馈">
+      <a
+        id="supportSponsorLink"
+        class="fx-support-link fx-support-sponsor"
+        href="https://fxpeek.ause.cc/#sponsor"
+        target="_blank"
+        rel="noopener noreferrer"
+        title="支持 FxPeek 持续维护"
+      ><span class="fx-support-heart" aria-hidden="true">♥</span><span>赞助</span></a>
+      <span class="fx-support-sep" aria-hidden="true">·</span>
+      <a
+        id="supportIssueLink"
+        class="fx-support-link"
+        href="https://github.com/zhuzhuyule/FxPeek/issues/new"
+        target="_blank"
+        rel="noopener noreferrer"
+        title="提交功能建议或问题反馈（GitHub Issue）"
+      >建议 / Issue</a>
+      <span class="fx-support-sep" aria-hidden="true">·</span>
+      <a
+        id="supportMailLink"
+        class="fx-support-link"
+        href="mailto:zhuzhuzac@gmail.com?subject=%5BFxPeek%20%E5%8F%8D%E9%A6%88%5D"
+        title="通过邮件发送反馈至 zhuzhuzac@gmail.com"
+      >邮箱反馈</a>
+    </nav>
   </footer>
 
   <!-- 行数速选气泡（1~6 行，z-index: 105） -->

@@ -2440,6 +2440,71 @@
     }
   }
 
+  function getAppVersion() {
+    try {
+      if (typeof chrome !== 'undefined' && chrome.runtime && typeof chrome.runtime.getManifest === 'function') {
+        const manifest = chrome.runtime.getManifest();
+        if (manifest && typeof manifest.version === 'string' && manifest.version.trim()) {
+          return manifest.version.trim();
+        }
+      }
+    } catch (_) {
+      // ignore runtime access error in sandbox
+    }
+    return '1.7.0';
+  }
+
+  function initSupportLinks() {
+    const appVersion = getAppVersion();
+    const envPlatform = (typeof navigator !== 'undefined' && navigator.platform) ? String(navigator.platform) : 'unknown';
+    const envLang = (typeof navigator !== 'undefined' && navigator.language) ? String(navigator.language) : 'unknown';
+
+    const sponsorEl = $('supportSponsorLink');
+    if (sponsorEl) {
+      sponsorEl.setAttribute('href', 'https://fxpeek.ause.cc/#sponsor');
+    }
+
+    const issueEl = $('supportIssueLink');
+    if (issueEl) {
+      const issueBody = [
+        '### 反馈类型',
+        '- [ ] 功能建议',
+        '- [ ] 问题反馈',
+        '',
+        '### 详细描述',
+        '（请简要描述您遇到的问题或希望改进的功能）',
+        '',
+        '### 运行环境',
+        `- 版本：v${appVersion}`,
+        `- 视图模式：${viewMode}`,
+        `- 平台：${envPlatform}`,
+        `- 语言：${envLang}`
+      ].join('\n');
+      const issueParams = new URLSearchParams({
+        title: `[FxPeek v${appVersion}] `,
+        body: issueBody
+      });
+      issueEl.setAttribute('href', `https://github.com/zhuzhuyule/FxPeek/issues/new?${issueParams.toString()}`);
+    }
+
+    const mailEl = $('supportMailLink');
+    if (mailEl) {
+      const mailSubject = `[FxPeek 反馈] v${appVersion}`;
+      const mailBody = [
+        '您好，我想反馈以下内容：',
+        '',
+        '',
+        '---',
+        `版本：v${appVersion}`,
+        `视图模式：${viewMode}`
+      ].join('\n');
+      mailEl.setAttribute(
+        'href',
+        `mailto:zhuzhuzac@gmail.com?subject=${encodeURIComponent(mailSubject)}&body=${encodeURIComponent(mailBody)}`
+      );
+    }
+  }
+
   function renderFooter() {
     const timeEl = $('cacheTimeLine');
     const srcEl = $('footerSource');
@@ -4214,6 +4279,7 @@
   document.addEventListener('DOMContentLoaded', async () => {
     isDomReady = true;
     document.body.dataset.viewMode = viewMode;
+    initSupportLinks();
     bindEvents();
     if (isWindowMode) {
       initWindowModeRuntime();
