@@ -113,8 +113,8 @@ async function fetchLiveRates(prevCache, trigger) {
       refreshTrigger: trigger
     };
     await FXStorage.safeStorageSetWithQuotaGuard({ [FXStorage.KEYS.CACHE]: cacheObj });
-    // 异步非阻塞写入活跃已 Pin 币种对的当日快照
-    recordActivePinSnapshots(rates, todayKey);
+    // 等待写入活跃已 Pin 币种对的当日快照，防止 MV3 Service Worker 休眠丢数据或与 FX_GET_HISTORY 竞态
+    await recordActivePinSnapshots(rates, todayKey);
     return { ok: true, fromCache: false, cache: cacheObj };
   } catch (e) {
     primaryErr = e;
@@ -141,7 +141,7 @@ async function fetchLiveRates(prevCache, trigger) {
       refreshTrigger: trigger
     };
     await FXStorage.safeStorageSetWithQuotaGuard({ [FXStorage.KEYS.CACHE]: cacheObj });
-    recordActivePinSnapshots(rates, todayKey);
+    await recordActivePinSnapshots(rates, todayKey);
     return { ok: true, fromCache: false, cache: cacheObj };
   } catch (fallbackErr) {
     // 双源均失败：严格保留旧有效缓存，绝不清空

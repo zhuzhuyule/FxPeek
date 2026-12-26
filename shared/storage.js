@@ -9,7 +9,15 @@
    * 严禁在顶部一次性捕获（浏览器态顶部时 FXParser 尚未挂载）。
    */
   function getFxParser() {
-    return root.FXParser || null;
+    if (root.FXParser) return root.FXParser;
+    if (typeof require === 'function') {
+      try {
+        return require('./parser.js');
+      } catch (e) {
+        return null;
+      }
+    }
+    return null;
   }
 
   /**
@@ -38,7 +46,10 @@
     // v1.6.0 新增三连参照与常用价折叠配置键（E6 回收绝不清除）
     THIRD_REF_ENABLED: 'fx-third-ref-enabled',
     THIRD_REF_CURRENCY: 'fx-third-ref-currency',
-    AMOUNTS_EXPANDED: 'fx-amounts-expanded'
+    AMOUNTS_EXPANDED: 'fx-amounts-expanded',
+    // v1.8.0 按站点停用名单与首次自动标牌引导状态（E6 回收绝不清除）
+    DISABLED_HOSTS: 'fx-disabled-hosts',
+    ONBOARDING_DISMISSED: 'fx-onboarding-dismissed'
   };
 
   const MAX_AMOUNT = 99999999999; // 11 位整数上限（防 GBP->VND 溢出及科学计数法）
@@ -719,16 +730,200 @@
   }
 
   /**
-   * 边界 E4：主输入框净化（FXPEEK-I18N-NUMFMT 升级）
-   * - 新增 currencyHint 参：按当前源币种小数符/分组符规则求值，保留合法逗号/点/撇号/空格；
-   * - 严禁改写用户已键入的合法文本（零光标跳动），仅剥离非法字符；
-   * - 末尾孤立分隔符（如 19, / 19. / 19'）临时按整数求值且不改写输入文本；
-   * - 上限 99,999,999,999 钳位（拦截 - + e E 由字符白名单与 keydown 共同保证）。
+   * 安全四则运算求值器（零 eval / 零 new Function，递归下降语法分析）：
+   * - 仅在含 + - * / ( ) × ÷ ＋ － ＊ ／ （ ） 时激活；纯数字串返回 { isExpression: false }
+   * - 支持括号内一元正负号（如 100 + (-5)），拒绝整式前置负号（-5）
+   * - 支持输入中段宽容预览（如 "4.99 * " 暂求前缀值 4.99，isComplete: false）
+   * - 除零、括号不配对、非法数字或结果 <= 0 返回 value: null
+   */
+  function normalizeExpressionOps(str) {
+    return String(str == null ? '' : str)
+      .replace(/×|\uFF0A/g, '*')
+      .replace(/÷|\uFF0F/g, '/')
+      .replace(/\uFF0B/g, '+')
+      .replace(/\uFF0D/g, '-')
+      .replace(/\uFF08/g, '(')
+      .replace(/\uFF09/g, ')');
+  }
+
+  function evaluateTokens(tokens) {
+    if (!Array.isArray(tokens) || tokens.length === 0) return null;
+    let pos = 0;
+
+    function parseFactor(allowUnary) {
+      const tok = tokens[pos];
+      if (!tok) return null;
+      if (allowUnary && tok.type === 'op' && (tok.value === '+' || tok.value === '-')) {
+        pos++;
+        const inner = parseFactor(false);
+        if (inner === null) return null;
+        return tok.value === '-' ? -inner : inner;
+      }
+      if (tok.type === 'num') {
+        pos++;
+        return tok.value;
+      }
+      if (tok.type === 'paren' && tok.value === '(') {
+        pos++;
+        const inner = parseExpr(true);
+        const close = tokens[pos];
+        if (inner === null || !close || close.type !== 'paren' || close.value !== ')') {
+          return null;
+        }
+        pos++;
+        return inner;
+      }
+      return null;
+    }
+
+    function parseTerm(allowUnary) {
+      let left = parseFactor(allowUnary);
+      if (left === null) return null;
+      while (pos < tokens.length && tokens[pos].type === 'op' && (tokens[pos].value === '*' || tokens[pos].value === '/')) {
+        const op = tokens[pos].value;
+        pos++;
+        const right = parseFactor(false);
+        if (right === null) return null;
+        if (op === '/') {
+          if (right === 0) return null;
+          left = left / right;
+        } else {
+          left = left * right;
+        }
+      }
+      return left;
+    }
+
+    function parseExpr(allowUnary) {
+      let left = parseTerm(allowUnary);
+      if (left === null) return null;
+      while (pos < tokens.length && tokens[pos].type === 'op' && (tokens[pos].value === '+' || tokens[pos].value === '-')) {
+        const op = tokens[pos].value;
+        pos++;
+        const right = parseTerm(false);
+        if (right === null) return null;
+        left = op === '+' ? left + right : left - right;
+      }
+      return left;
+    }
+
+    const result = parseExpr(false);
+    if (result === null || pos !== tokens.length) return null;
+    if (!Number.isFinite(result) || result <= 0) return null;
+    return Number(result.toFixed(6));
+  }
+
+  function evaluateAmountExpression(rawStr, currencyHint) {
+    const normalized = normalizeExpressionOps(rawStr);
+    if (!/[+\-*/()]/.test(normalized)) {
+      return { isExpression: false };
+    }
+    const trimmed = normalized.trim();
+    if (!trimmed) return { isExpression: true, isComplete: false, value: null };
+
+    const parser = getFxParser();
+    const parseWith = (input) => (parser && typeof parser.parseLocalizedNumber === 'function'
+      ? parser.parseLocalizedNumber(input, currencyHint)
+      : legacyParseInputNumber(input));
+
+    const tokens = [];
+    let i = 0;
+    let numCount = 0;
+    while (i < trimmed.length) {
+      const ch = trimmed[i];
+      if (ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r') {
+        i++;
+        continue;
+      }
+      if (ch === '+' || ch === '-' || ch === '*' || ch === '/') {
+        tokens.push({ type: 'op', value: ch });
+        i++;
+        continue;
+      }
+      if (ch === '(' || ch === ')') {
+        tokens.push({ type: 'paren', value: ch });
+        i++;
+        continue;
+      }
+      const start = i;
+      while (i < trimmed.length && /[\d.,'\u2019\u2018\u00A0\u202F ]/.test(trimmed[i])) {
+        i++;
+      }
+      const rawNum = trimmed.slice(start, i).trim();
+      if (!rawNum) return { isExpression: true, isComplete: false, value: null };
+      const parsed = parseWith(rawNum);
+      if (parsed === null || !Number.isFinite(parsed)) {
+        return { isExpression: true, isComplete: false, value: null };
+      }
+      tokens.push({ type: 'num', value: parsed });
+      numCount++;
+    }
+
+    if (numCount === 0 || tokens.length === 0) {
+      return { isExpression: true, isComplete: false, value: null };
+    }
+
+    const lastTok = tokens[tokens.length - 1];
+    if (lastTok.type === 'op') {
+      const prefix = tokens.slice(0, -1);
+      let balance = 0;
+      for (let k = 0; k < prefix.length; k++) {
+        if (prefix[k].type === 'paren') {
+          balance += prefix[k].value === '(' ? 1 : -1;
+          if (balance < 0) return { isExpression: true, isComplete: false, value: null };
+        }
+      }
+      if (balance === 0 && prefix.some((t) => t.type === 'num')) {
+        const prefixVal = evaluateTokens(prefix);
+        return { isExpression: true, isComplete: false, value: prefixVal };
+      }
+      return { isExpression: true, isComplete: false, value: null };
+    }
+
+    const fullVal = evaluateTokens(tokens);
+    if (fullVal === null) {
+      return { isExpression: true, isComplete: false, value: null };
+    }
+    return { isExpression: true, isComplete: true, value: fullVal };
+  }
+
+  /**
+   * 边界 E4：主输入框净化（FXPEEK-I18N-NUMFMT + v1.8.0 安全四则运算）
+   * - 新增 currencyHint 参：按当前源币种小数符/分组符规则求值，保留合法逗号/点/撇号/空格与四则运算符；
+   * - 严禁改写用户已键入的合法文本（零光标跳动），仅剥离非法字符与句首孤立负号；
+   * - 末尾孤立分隔符（如 19, / 19. / 19'）或运算符（如 4.99 * ）临时按前缀求值且不改写输入文本；
+   * - 上限 99,999,999,999 钳位（拦截 e E 由字符白名单与 keydown 共同保证）。
    */
   function sanitizeMainAmountInput(rawStr, currencyHint) {
     const s0 = String(rawStr == null ? '' : rawStr)
-      .replace(/[^0-9.,'\u2019\u2018\s\u00A0\u202F]/g, '');
-    if (!s0.trim()) return { text: '', value: null, clamped: false };
+      .replace(/[^0-9.,'\u2019\u2018\s\u00A0\u202F+\-*/×÷()＋－＊／（）]/g, '')
+      .replace(/^[-\uFF0D]+/, '');
+    if (!s0.trim()) {
+      return { text: '', value: null, clamped: false, isExpression: false, isCompleteExpression: false };
+    }
+
+    if (/[+\-*/×÷()＋－＊／（）]/.test(s0)) {
+      const exprRes = evaluateAmountExpression(s0, currencyHint);
+      if (exprRes.value === null) {
+        return { text: s0, value: null, clamped: false, isExpression: true, isCompleteExpression: false };
+      }
+      if (exprRes.value > MAX_AMOUNT) {
+        return {
+          text: s0,
+          value: MAX_AMOUNT,
+          clamped: true,
+          isExpression: true,
+          isCompleteExpression: Boolean(exprRes.isComplete)
+        };
+      }
+      return {
+        text: s0,
+        value: exprRes.value,
+        clamped: false,
+        isExpression: true,
+        isCompleteExpression: Boolean(exprRes.isComplete)
+      };
+    }
 
     const parser = getFxParser();
     const parseWith = (input) => (parser && typeof parser.parseLocalizedNumber === 'function'
@@ -742,19 +937,19 @@
 
     if (value === null) {
       // 残缺/非法串：文本原样保留（输入态不翻写），数值按无效处理由上层回退上次有效金额
-      return { text: s0, value: null, clamped: false };
+      return { text: s0, value: null, clamped: false, isExpression: false, isCompleteExpression: false };
     }
 
     if (value > MAX_AMOUNT) {
-      return { text: String(MAX_AMOUNT), value: MAX_AMOUNT, clamped: true };
+      return { text: String(MAX_AMOUNT), value: MAX_AMOUNT, clamped: true, isExpression: false, isCompleteExpression: false };
     }
-    return { text: s0, value, clamped: false };
+    return { text: s0, value, clamped: false, isExpression: false, isCompleteExpression: false };
   }
 
   /**
    * 边界 E5：粘贴文本智能净化（FXPEEK-I18N-NUMFMT 升级）
    * - 新增 currencyHint 参并透传 parseLocalizedNumber（VND 下 1.299 -> 1299 等上下文消歧）；
-   * - 图形符号剥离集扩至全部 35 币种符号；白名单放行撇号/空格（1'299.50 / 1 299,50）；
+   * - 图形符号剥离集扩至全部 35 币种符号（含韩文 원）；白名单放行撇号/空格（1'299.50 / 1 299,50）；
    * - 严禁末尾无脑 replace(/[\s,]/g, '') 兜底（根治 "19,99" 粘贴被放大 100×）。
    */
   function parsePastedAmountAndCurrency(rawText, parserApi, currencyHint) {
@@ -781,7 +976,7 @@
     }
 
     if (parserApi && typeof parserApi.parseLocalizedNumber === 'function') {
-      const cleanedNum = normalized.replace(/[¥$€£₩₺₱฿₽₹₫₪円]/g, '').trim();
+      const cleanedNum = normalized.replace(/[¥$€£₩₺₱฿₽₹₫₪円원]/g, '').trim();
       if (/^\d[\d.,'\u2019\u2018\s\u00A0\u202F]*$/.test(cleanedNum)) {
         const val = parserApi.parseLocalizedNumber(cleanedNum, currencyHint);
         if (val !== null && Number.isFinite(val) && val >= 0) {
@@ -798,6 +993,64 @@
     }
 
     return { ok: false, reason: 'non_numeric', message: '粘贴内容不含有效金额' };
+  }
+
+  // ---------- v1.8.0 按站点停用名单纯函数 ----------
+  const MAX_DISABLED_HOSTS = 200;
+
+  function normalizeHostname(raw) {
+    if (typeof raw !== 'string') return '';
+    let s = raw.trim().toLowerCase();
+    if (!s) return '';
+    s = s.replace(/^[a-z][a-z0-9+.-]*:\/\//, '');
+    s = s.split(/[/?#]/)[0];
+    if (s.startsWith('[')) {
+      const endBracket = s.indexOf(']');
+      if (endBracket === -1) return '';
+      const ipv6 = s.slice(0, endBracket + 1);
+      return /^\[[0-9a-f:]+\]$/.test(ipv6) && ipv6.length <= 253 ? ipv6 : '';
+    }
+    s = s.replace(/:\d+$/, '');
+    s = s.replace(/\.+$/, '');
+    if (!s || s.length > 253 || !/^[a-z0-9.-]+$/.test(s)) return '';
+    if (s.startsWith('.') || s.includes('..')) return '';
+    return s;
+  }
+
+  function sanitizeDisabledHosts(raw) {
+    if (!Array.isArray(raw)) return [];
+    const seen = new Set();
+    const out = [];
+    for (let i = 0; i < raw.length; i++) {
+      const h = normalizeHostname(raw[i]);
+      if (!h || seen.has(h)) continue;
+      seen.add(h);
+      out.push(h);
+      if (out.length >= MAX_DISABLED_HOSTS) break;
+    }
+    return out;
+  }
+
+  function isHostDisabled(host, list) {
+    const h = normalizeHostname(host);
+    if (!h) return false;
+    const clean = sanitizeDisabledHosts(list);
+    return clean.includes(h);
+  }
+
+  function toggleDisabledHost(list, host, forceState) {
+    const clean = sanitizeDisabledHosts(list);
+    const h = normalizeHostname(host);
+    if (!h) return { disabled: false, list: clean };
+    const exists = clean.includes(h);
+    const nextDisabled = typeof forceState === 'boolean' ? forceState : !exists;
+    let nextList;
+    if (nextDisabled) {
+      nextList = exists ? clean : clean.concat([h]).slice(-MAX_DISABLED_HOSTS);
+    } else {
+      nextList = clean.filter((item) => item !== h);
+    }
+    return { disabled: nextDisabled, list: nextList };
   }
 
   /**
@@ -1107,8 +1360,13 @@
     isCustomAmountsDefault,
     resolveCurrencyCollisionOnTargetChange,
     resolveCurrencyCollisionOnSourceChange,
+    evaluateAmountExpression,
     sanitizeMainAmountInput,
     parsePastedAmountAndCurrency,
+    normalizeHostname,
+    sanitizeDisabledHosts,
+    isHostDisabled,
+    toggleDisabledHost,
     safeStorageGet,
     safeStorageSet,
     safeStorageRemove,

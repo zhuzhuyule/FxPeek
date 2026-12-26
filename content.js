@@ -20,6 +20,13 @@
   let targetCurrency = 'CNY';
   let lastUsedCurrency = 'USD';
   let autoEnabled = false;
+  let disabledHosts = [];
+  let pageEnvReady = false;
+  let latestCache = null;
+
+  const knownShadowRoots = new Set();
+  const afterHostBadges = new WeakMap();
+  const afterBadgeHosts = new WeakMap();
 
   let selCard = null;
   let activeCardUpdater = null;
@@ -36,9 +43,9 @@
     e.stopPropagation();
   }
 
-  // 页面环境缓存（DIAG-11 + v1.4.1 语言与同页 ¥ 一致性画像）
+  // 页面环境缓存（DIAG-11 + v1.4.1 语言与同页 ¥ 一致性画像 + v1.8.0 惰性采样）
   const pageEnv = {
-    host: (typeof location !== 'undefined' ? location.hostname : '').toLowerCase(),
+    host: FXS.normalizeHostname(typeof location !== 'undefined' ? location.hostname : ''),
     docLang: '',
     pageCurrency: null,
     pageHasKana: false,
@@ -47,6 +54,14 @@
     isJaHost: false,
     isCnHost: false
   };
+
+  function isCurrentHostDisabled() {
+    return Boolean(pageEnv.host && FXS.isHostDisabled(pageEnv.host, disabledHosts));
+  }
+
+  function isAutoActiveOnThisPage() {
+    return autoEnabled && !isCurrentHostDisabled();
+  }
 
   function refreshPageYenProfile(rootEl) {
     const prevHint = pageEnv.pageYenHint;
@@ -64,12 +79,52 @@
   }
 
   function refreshPageEnv(rootEl) {
-    pageEnv.host = (typeof location !== 'undefined' ? location.hostname : '').toLowerCase();
+    pageEnv.host = FXS.normalizeHostname(typeof location !== 'undefined' ? location.hostname : '');
     pageEnv.docLang = (document.documentElement && document.documentElement.lang || '').toLowerCase();
     pageEnv.isJaHost = FXP.isJapaneseHost(pageEnv.host);
     pageEnv.isCnHost = FXP.isChineseHost(pageEnv.host);
     pageEnv.pageCurrency = FXP.extractPageCurrencyHint(document);
     refreshPageYenProfile(rootEl);
+    pageEnvReady = true;
+  }
+
+  function ensurePageEnv(rootEl) {
+    if (!pageEnvReady) {
+      refreshPageEnv(rootEl);
+    }
+  }
+
+  function getRootNodeOf(node) {
+    if (!node) return document;
+    if (typeof node.getRootNode === 'function') {
+      return node.getRootNode() || document;
+    }
+    return document;
+  }
+
+  function ensureShadowStyles(shadowRoot) {
+    if (!shadowRoot || shadowRoot === document || !shadowRoot.appendChild) return;
+    if (shadowRoot.querySelector && shadowRoot.querySelector('[data-fx-ui-style="1"]')) return;
+    try {
+      const cssUrl = (typeof chrome !== 'undefined' && chrome.runtime && typeof chrome.runtime.getURL === 'function')
+        ? chrome.runtime.getURL('content.css')
+        : '';
+      if (!cssUrl) return;
+      const link = document.createElement('link');
+      link.rel = 'stylesheet';
+      link.href = cssUrl;
+      link.setAttribute('data-fx-ui', '1');
+      link.setAttribute('data-fx-ui-style', '1');
+      shadowRoot.appendChild(link);
+    } catch (e) {
+      // 忽略受限 ShadowRoot 样式挂载失败
+    }
+  }
+
+  function isNodeConnected(node) {
+    if (!node) return false;
+    if (typeof node.isConnected === 'boolean') return node.isConnected;
+    return Boolean(document.contains && document.contains(node));
   }
 
   // 扩展自身移除节点打标，用于区分宿主框架（idom/React/Vue）外部擦除（v1.4.1）
@@ -106,7 +161,17 @@
   const deferredElements = new Set();
 
   function getActiveBadgeCount() {
-    return document.querySelectorAll('.fx-badge').length;
+    let total = document.querySelectorAll('.fx-badge').length;
+    if (knownShadowRoots.size > 0) {
+      knownShadowRoots.forEach((sr) => {
+        if (!sr || !isNodeConnected(sr.host)) {
+          knownShadowRoots.delete(sr);
+          return;
+        }
+        total += sr.querySelectorAll('.fx-badge').length;
+      });
+    }
+    return total;
   }
 
   function isElementNearViewport(el) {
@@ -123,14 +188,14 @@
   function ensureViewportObserver() {
     if (viewportObserver || typeof IntersectionObserver !== 'function') return;
     viewportObserver = new IntersectionObserver((entries) => {
-      if (!autoEnabled) return;
+      if (!isAutoActiveOnThisPage()) return;
       for (let i = 0; i < entries.length; i++) {
         const entry = entries[i];
         if (!entry.isIntersecting) continue;
         const el = entry.target;
         deferredElements.delete(el);
         viewportObserver.unobserve(el);
-        if (document.body && document.body.contains(el) && getActiveBadgeCount() < MAX_BADGES) {
+        if (isNodeConnected(el) && getActiveBadgeCount() < MAX_BADGES) {
           scanSubtree(el);
         }
       }
@@ -152,13 +217,27 @@
     deferredElements.clear();
   }
 
-  // ---------- 徽章构建与原地更新（DIAG-02 + DIAG-12 + UX §6） ----------
-  function populateBadgeContent(badge, info) {
+  // ---------- 徽章构建与原地更新（DIAG-02 + DIAG-12 + UX §6 + v1.8.0 窄容器紧凑模式） ----------
+  function isCompactHostContext(el) {
+    if (!el || el.nodeType !== 1) return false;
+    const tag = (el.tagName || '').toUpperCase();
+    if (tag === 'BUTTON') return true;
+    if (el.closest && el.closest('button')) return true;
+    if (el.clientWidth > 0 && el.clientWidth < 140) return true;
+    return false;
+  }
+
+  function populateBadgeContent(badge, info, opts) {
     const tgtCur = FXC.findCurrency(targetCurrency);
     const converted = FXC.convertAmount(rates, info.value, info.code, targetCurrency);
-    const formattedVal = FXC.fmtAmount(converted, { code: tgtCur.code });
+    const formattedVal = FXC.fmtAmount(converted, { code: tgtCur.code, adaptiveMicro: true });
+    const compact = (opts && typeof opts.compact === 'boolean')
+      ? opts.compact
+      : badge.dataset.fxCompact === '1';
 
     badge.textContent = '';
+    badge.classList.toggle('fx-badge--compact', compact);
+    badge.dataset.fxCompact = compact ? '1' : '0';
 
     const approx = document.createElement('span');
     approx.className = 'fx-badge-approx';
@@ -186,11 +265,11 @@
     badge.title = `原价 ${info.raw} (${FXC.nameOf(info.code)} ${info.code}) ≈ ${tgtCur.symbol} ${formattedVal} (${tgtCur.name}) · 点击展开换算并同步弹窗`;
   }
 
-  function createBadge(info) {
+  function createBadge(info, opts) {
     const badge = document.createElement('span');
     badge.className = 'fx-badge';
     badge.setAttribute('data-fx-ui', '1');
-    populateBadgeContent(badge, info);
+    populateBadgeContent(badge, info, opts);
 
     // v1.4.2：阻断指针事件向宿主容器（如 Google One jsaction / <button> / <a>）冒泡穿透
     ['pointerdown', 'mousedown', 'pointerup', 'mouseup'].forEach((evt) => {
@@ -228,7 +307,18 @@
     return false;
   }
 
-  function isSkippableElement(el) {
+  function isEventInsideExtensionUI(e) {
+    if (!e) return false;
+    if (typeof e.composedPath === 'function') {
+      const path = e.composedPath();
+      for (let i = 0; i < path.length; i++) {
+        if (isInsideExtensionUI(path[i])) return true;
+      }
+    }
+    return isInsideExtensionUI(e.target);
+  }
+
+  function isSkippableElement(el, styleCache) {
     if (!el || el.nodeType !== 1) return true;
     const tag = (el.tagName || '').toUpperCase();
     if (SKIP_TAGS.has(tag)) return true;
@@ -239,21 +329,21 @@
       const btnType = (el.getAttribute('type') || '').toLowerCase();
       if (btnType === 'submit' || btnType === 'reset') return true;
     }
-    if (FXP.isVisuallyHiddenElement(el) || FXP.isA11yScreenReaderTwin(el)) return true;
+    if (FXP.isVisuallyHiddenElement(el, styleCache) || FXP.isA11yScreenReaderTwin(el, styleCache)) return true;
     return false;
   }
 
-  function hasSkippableSelfOrAncestor(el, skipCache) {
+  function hasSkippableSelfOrAncestor(el, skipCache, styleCache) {
     let cur = el;
     const trail = [];
     let skipped = false;
-    while (cur && cur !== document.body && cur !== document.documentElement) {
+    while (cur && cur.nodeType === 1 && cur !== document.body && cur !== document.documentElement) {
       if (skipCache && skipCache.has(cur)) {
         skipped = skipCache.get(cur);
         break;
       }
       trail.push(cur);
-      if (isSkippableElement(cur)) {
+      if (isSkippableElement(cur, styleCache)) {
         skipped = true;
         break;
       }
@@ -267,13 +357,18 @@
     return skipped;
   }
 
-  function isSkippableTextNode(textNode) {
+  function isSkippableTextNode(textNode, styleCache) {
     if (!textNode || textNode.nodeType !== 3) return true;
-    return hasSkippableSelfOrAncestor(textNode.parentElement, null);
+    return hasSkippableSelfOrAncestor(textNode.parentElement, null, styleCache);
   }
 
   function getDirectContainerBadge(el) {
-    if (!el || !el.children) return null;
+    if (!el) return null;
+    const afterBadge = afterHostBadges.get(el);
+    if (afterBadge && isNodeConnected(afterBadge) && afterBadge.dataset && afterBadge.dataset.fxAfterHost === '1') {
+      return afterBadge;
+    }
+    if (!el.children) return null;
     for (let i = el.children.length - 1; i >= 0; i--) {
       const child = el.children[i];
       if (child.classList && child.classList.contains('fx-badge') && child.dataset.fxContainerBadge === '1') {
@@ -292,13 +387,116 @@
     }
   }
 
-  function scanStructuredContainers(rootEl, budgetState) {
-    if (!rootEl || rootEl.nodeType !== 1) return;
+  function shouldMountAfterHost(el, styleCache) {
+    const cs = FXP.getCachedComputedStyle(el, styleCache);
+    if (!cs) return false;
+    const disp = String(cs.display || '');
+    const isRigid = disp.includes('grid') || (disp.includes('flex') && String(cs.flexDirection || '').startsWith('column'));
+    if (!isRigid) return false;
+    const parent = el.parentElement;
+    if (!parent || parent === document.body) return false;
+    const pcs = FXP.getCachedComputedStyle(parent, styleCache);
+    if (!pcs) return false;
+    const pDisp = String(pcs.display || '');
+    const pRigid = pDisp.includes('grid') || (pDisp.includes('flex') && String(pcs.flexDirection || '').startsWith('column'));
+    return !pRigid && typeof el.insertAdjacentElement === 'function';
+  }
+
+  function ensureStylesForRoot(rootEl) {
+    const root = getRootNodeOf(rootEl);
+    if (root && root !== document && root.nodeType === 11) {
+      knownShadowRoots.add(root);
+      observeShadowRoot(root);
+      ensureShadowStyles(root);
+    }
+  }
+
+  function scanSplitChildPriceRuns(el, budgetState, styleCache) {
+    if (!el || el.nodeType !== 1 || !el.childNodes || el.childNodes.length < 2 || el.childNodes.length > 24) return;
+    if (!FXP.findSplitChildPriceRuns) return;
+    const existingSplitBadges = [];
+    for (let i = 0; i < el.children.length; i++) {
+      const ch = el.children[i];
+      if (ch.classList && ch.classList.contains('fx-badge') && ch.dataset.fxSplitBadge === '1') {
+        existingSplitBadges.push(ch);
+      }
+    }
+    const rawTxt = el.textContent || '';
+    if (!/\d/.test(rawTxt)) {
+      for (let i = 0; i < existingSplitBadges.length; i++) {
+        removeExtensionNode(existingSplitBadges[i]);
+        budgetState.activeCount = Math.max(0, budgetState.activeCount - 1);
+      }
+      return;
+    }
+
+    const runs = FXP.findSplitChildPriceRuns(el, pageEnv, styleCache);
+    const keptBadges = new Set();
+
+    for (let i = 0; i < runs.length; i++) {
+      const run = runs[i];
+      if (run.info.code === targetCurrency) continue;
+      const nextSib = run.lastNode && run.lastNode.nextSibling;
+      if (nextSib && nextSib.nodeType === 1 && nextSib.classList && nextSib.classList.contains('fx-badge') && nextSib.dataset.fxSplitBadge === '1') {
+        if (nextSib.dataset.fxAnchorText !== run.text) {
+          populateBadgeContent(nextSib, run.info, { compact: isCompactHostContext(el) });
+          nextSib.dataset.fxAnchorText = run.text;
+        }
+        keptBadges.add(nextSib);
+        continue;
+      }
+
+      if (budgetState.activeCount >= MAX_BADGES) {
+        if (!isElementNearViewport(el)) deferScanForViewport(el);
+        break;
+      }
+      if (budgetState.activeCount >= Math.floor(MAX_BADGES * 0.85) && !isElementNearViewport(el)) {
+        deferScanForViewport(el);
+        continue;
+      }
+
+      ensureStylesForRoot(el);
+      const badge = createBadge(run.info, { compact: isCompactHostContext(el) });
+      badge.dataset.fxSplitBadge = '1';
+      badge.dataset.fxAnchorText = run.text;
+      if (run.lastNode && run.lastNode.parentNode === el) {
+        el.insertBefore(badge, run.lastNode.nextSibling);
+        keptBadges.add(badge);
+        budgetState.activeCount++;
+      }
+    }
+
+    for (let i = 0; i < existingSplitBadges.length; i++) {
+      if (!keptBadges.has(existingSplitBadges[i])) {
+        removeExtensionNode(existingSplitBadges[i]);
+        budgetState.activeCount = Math.max(0, budgetState.activeCount - 1);
+      }
+    }
+  }
+
+  function cleanupOrphanAfterBadges(rootEl, budgetState) {
+    if (!rootEl || !rootEl.querySelectorAll) return;
+    const afterBadges = rootEl.querySelectorAll('.fx-badge[data-fx-after-host="1"]');
+    for (let i = 0; i < afterBadges.length; i++) {
+      const b = afterBadges[i];
+      const host = afterBadgeHosts.get(b);
+      if (!host || !isNodeConnected(host)) {
+        removeExtensionNode(b);
+        if (budgetState && typeof budgetState.activeCount === 'number') {
+          budgetState.activeCount = Math.max(0, budgetState.activeCount - 1);
+        }
+      }
+    }
+  }
+
+  function scanStructuredContainers(rootEl, budgetState, styleCache) {
+    if (!rootEl || (rootEl.nodeType !== 1 && rootEl.nodeType !== 11)) return;
+    cleanupOrphanAfterBadges(rootEl, budgetState);
     const skipCache = new WeakMap();
-    if (hasSkippableSelfOrAncestor(rootEl, skipCache)) return;
+    if (rootEl.nodeType === 1 && hasSkippableSelfOrAncestor(rootEl, skipCache, styleCache)) return;
 
     const candidates = [];
-    if (rootEl.matches && rootEl.matches(CONTAINER_SELECTOR)) {
+    if (rootEl.nodeType === 1 && rootEl.matches && rootEl.matches(CONTAINER_SELECTOR)) {
       candidates.push(rootEl);
     }
     const found = rootEl.querySelectorAll ? rootEl.querySelectorAll(CONTAINER_SELECTOR) : [];
@@ -311,27 +509,45 @@
     // DIAG-06：逆序自底向上遍历，确保最内层最小闭合价格容器优先命中
     for (let i = candidates.length - 1; i >= 0; i--) {
       const el = candidates[i];
-      if (claimed.has(el)) continue;
-      if (hasSkippableSelfOrAncestor(el, skipCache)) continue;
+      if (hasSkippableSelfOrAncestor(el, skipCache, styleCache)) continue;
 
       const existingBadge = getDirectContainerBadge(el);
 
-      // 若子元素已经挂了徽章且不是本容器自己的直接徽章，说明内层已处理
+      if (claimed.has(el)) {
+        if (!existingBadge && el.childNodes && el.childNodes.length >= 2 && el.childNodes.length <= 24) {
+          scanSplitChildPriceRuns(el, budgetState, styleCache);
+        }
+        continue;
+      }
+
+      // 若子元素已经挂了徽章且不是本容器自己的直接徽章，说明内层已处理；但仍检查同级未识别的拆分主价格（如 Save $5 + $19.99）
       const nestedBadge = el.querySelector ? el.querySelector('.fx-badge') : null;
       if (nestedBadge && nestedBadge !== existingBadge) {
+        if (el.childNodes && el.childNodes.length >= 2 && el.childNodes.length <= 24) {
+          scanSplitChildPriceRuns(el, budgetState, styleCache);
+        }
         markAncestorsClaimed(el, claimed, rootEl);
         continue;
       }
 
-      // 优先提取结构化价格（跳过 .a-offscreen / <del>，自动合成 <sup> 小数）
-      const extracted = FXP.extractStructuredPrice(el, pageEnv);
+      // 快速数字预筛：无数字且无旧徽章时直接跳过，避免无意义递归与 getComputedStyle
+      if (!existingBadge && (!el.textContent || !/\d/.test(el.textContent))) {
+        continue;
+      }
+
+      // 优先提取结构化价格（跳过 .a-offscreen / <del>，自动合成 <sup> 小数，带 maxLen 早停与 styleCache）
+      const extracted = FXP.extractStructuredPrice(el, pageEnv, styleCache);
 
       if (!extracted) {
         // 若此前挂过徽章但价格被动态删空/改成非价格，及时清理旧徽章
         if (existingBadge) {
           removeExtensionNode(existingBadge);
+          afterHostBadges.delete(el);
           delete el.dataset.fxRaw;
           budgetState.activeCount = Math.max(0, budgetState.activeCount - 1);
+        }
+        if (el.childNodes && el.childNodes.length >= 2 && el.childNodes.length <= 24) {
+          scanSplitChildPriceRuns(el, budgetState, styleCache);
         }
         continue;
       }
@@ -343,6 +559,7 @@
       if (info.code === targetCurrency) {
         if (existingBadge) {
           removeExtensionNode(existingBadge);
+          afterHostBadges.delete(el);
           budgetState.activeCount = Math.max(0, budgetState.activeCount - 1);
         }
         el.dataset.fxRaw = fingerprint;
@@ -353,7 +570,7 @@
       // DIAG-02：若容器已处理过，比对指纹；指纹变化则原地更新微标（适配 SKU 动态改价）
       if (existingBadge) {
         if (el.dataset.fxRaw !== fingerprint) {
-          populateBadgeContent(existingBadge, info);
+          populateBadgeContent(existingBadge, info, { compact: isCompactHostContext(el) });
           el.dataset.fxRaw = fingerprint;
         }
         markAncestorsClaimed(el, claimed, rootEl);
@@ -374,34 +591,44 @@
         continue;
       }
 
-      const badge = createBadge(info);
+      ensureStylesForRoot(el);
+      const badge = createBadge(info, { compact: isCompactHostContext(el) });
       badge.dataset.fxContainerBadge = '1';
       el.dataset.fxRaw = fingerprint;
-      el.appendChild(badge);
+      if (shouldMountAfterHost(el, styleCache)) {
+        badge.dataset.fxAfterHost = '1';
+        el.insertAdjacentElement('afterend', badge);
+        afterHostBadges.set(el, badge);
+        afterBadgeHosts.set(badge, el);
+      } else {
+        el.appendChild(badge);
+      }
       budgetState.activeCount++;
       markAncestorsClaimed(el, claimed, rootEl);
     }
   }
 
   // ---------- 自由段落文本节点补充扫描（无 .fx-price 拆壳，保护 React/Vue VDOM） ----------
-  function scanFreeTextNodes(rootEl, budgetState) {
+  function scanFreeTextNodes(rootEl, budgetState, styleCache) {
     if (!rootEl || !document.createTreeWalker) return;
 
     const walker = document.createTreeWalker(rootEl, NodeFilter.SHOW_TEXT, null);
     const textNodes = [];
     let node;
     while ((node = walker.nextNode())) {
-      if (!node.nodeValue || !node.nodeValue.trim()) continue;
-      if (isSkippableTextNode(node)) continue;
+      const nv = node.nodeValue;
+      if (!nv || !nv.trim() || !/\d/.test(nv)) continue;
+      if (isSkippableTextNode(node, styleCache)) continue;
       const parent = node.parentElement;
       if (!parent) continue;
       // 已被容器级徽章覆盖的节点跳过
       if (parent.dataset && parent.dataset.fxRaw) continue;
       if (parent.closest && parent.closest('[data-fx-raw]')) continue;
-      // 已紧跟 inline 徽章的文本节点检查是否变化
+      // 已紧跟 inline / split 徽章的文本节点检查是否变化
       const nextSib = node.nextSibling;
       if (nextSib && nextSib.nodeType === 1 && nextSib.classList && nextSib.classList.contains('fx-badge')) {
-        if (nextSib.dataset.fxAnchorText === node.nodeValue) continue;
+        if (nextSib.dataset.fxSplitBadge === '1') continue;
+        if (nextSib.dataset.fxAnchorText === nv) continue;
         // 文本已改变，移除旧微标以便重新解析
         removeExtensionNode(nextSib);
         budgetState.activeCount = Math.max(0, budgetState.activeCount - 1);
@@ -424,8 +651,10 @@
         continue;
       }
 
-      // 逆序拆分文本节点并在价格末尾插入 .fx-badge（不包裹原文本，最大限度兼容 VDOM）
-      let currentNode = tn;
+      ensureStylesForRoot(tn);
+
+      // 逆序拆分文本节点并在价格末尾插入 .fx-badge（先切 m.end 再切 m.start，保证每个微标锚点严格匹配自身价格文本）
+      const currentNode = tn;
       for (let j = matches.length - 1; j >= 0; j--) {
         if (budgetState.activeCount >= MAX_BADGES) break;
         const m = matches[j];
@@ -433,10 +662,11 @@
           if (m.end < currentNode.nodeValue.length) {
             currentNode.splitText(m.end);
           }
-          const badge = createBadge(m);
+          const priceNode = m.start > 0 ? currentNode.splitText(m.start) : currentNode;
+          const badge = createBadge(m, { compact: isCompactHostContext(priceNode.parentElement) });
           badge.dataset.fxInlineBadge = '1';
-          badge.dataset.fxAnchorText = currentNode.nodeValue;
-          currentNode.parentNode.insertBefore(badge, currentNode.nextSibling);
+          badge.dataset.fxAnchorText = priceNode.nodeValue;
+          priceNode.parentNode.insertBefore(badge, priceNode.nextSibling);
           budgetState.activeCount++;
         } catch (e) {
           // 忽略拆分异常
@@ -445,55 +675,120 @@
     }
   }
 
-  function scanSubtree(rootEl, skipProfileRefresh) {
-    if (!autoEnabled || !rootEl) return;
+  function collectOpenShadowRoots(rootEl, maxRoots) {
+    const out = [];
+    if (!rootEl || !rootEl.querySelectorAll) return out;
+    const limit = maxRoots || 40;
+    const queue = [rootEl];
+    const visited = new WeakSet();
+    while (queue.length > 0 && out.length < limit) {
+      const cur = queue.shift();
+      if (!cur || visited.has(cur)) continue;
+      visited.add(cur);
+      if (cur.nodeType === 1 && cur.shadowRoot && cur.shadowRoot.mode === 'open') {
+        out.push(cur.shadowRoot);
+        queue.push(cur.shadowRoot);
+      }
+      if (!cur.querySelectorAll) continue;
+      const all = cur.querySelectorAll('*');
+      for (let i = 0; i < all.length && out.length < limit; i++) {
+        const el = all[i];
+        if (el.shadowRoot && el.shadowRoot.mode === 'open' && !visited.has(el.shadowRoot)) {
+          out.push(el.shadowRoot);
+          queue.push(el.shadowRoot);
+        }
+      }
+    }
+    return out;
+  }
+
+  function scanSubtree(rootEl, skipProfileRefresh, _sharedContext) {
+    if (!isAutoActiveOnThisPage() || !rootEl) return;
     if (rootEl.nodeType === 3) {
       rootEl = rootEl.parentElement;
     }
-    if (!rootEl || rootEl.nodeType !== 1 || !document.contains(rootEl)) return;
-    if (isInsideExtensionUI(rootEl)) return;
+    if (!rootEl || (rootEl.nodeType !== 1 && rootEl.nodeType !== 11)) return;
+    if (rootEl.nodeType === 1 && !isNodeConnected(rootEl)) return;
+    if (rootEl.nodeType === 1 && isInsideExtensionUI(rootEl)) return;
 
     if (!skipProfileRefresh) {
-      refreshPageYenProfile(rootEl);
+      if (!pageEnvReady) {
+        refreshPageEnv(rootEl);
+      } else {
+        refreshPageYenProfile(rootEl);
+      }
     }
 
-    const budgetState = { activeCount: getActiveBadgeCount() };
-    // 先扫结构化复合容器（解决 Amazon .a-price / <sup> 小数 / SKU 容器），再补扫段落自由文本
-    scanStructuredContainers(rootEl, budgetState);
+    const budgetState = (_sharedContext && _sharedContext.budgetState) || { activeCount: getActiveBadgeCount() };
+    const styleCache = (_sharedContext && _sharedContext.styleCache) || new WeakMap();
+
+    // 先扫结构化复合容器（含拆分价格子节点序列），再补扫段落自由文本
+    scanStructuredContainers(rootEl, budgetState, styleCache);
     if (budgetState.activeCount < MAX_BADGES) {
-      scanFreeTextNodes(rootEl, budgetState);
+      scanFreeTextNodes(rootEl, budgetState, styleCache);
     }
+
+    // 穿透 open ShadowRoot（Web Components 价格组件）
+    if (!_sharedContext && budgetState.activeCount < MAX_BADGES && rootEl.nodeType === 1) {
+      const shadowRoots = collectOpenShadowRoots(rootEl, 40);
+      for (let i = 0; i < shadowRoots.length && budgetState.activeCount < MAX_BADGES; i++) {
+        const sr = shadowRoots[i];
+        knownShadowRoots.add(sr);
+        observeShadowRoot(sr);
+        scanSubtree(sr, true, { budgetState, styleCache });
+      }
+    }
+  }
+
+  function getActiveRoots() {
+    const roots = [document];
+    knownShadowRoots.forEach((sr) => {
+      if (sr && isNodeConnected(sr.host)) {
+        roots.push(sr);
+      } else {
+        knownShadowRoots.delete(sr);
+      }
+    });
+    return roots;
   }
 
   function clearBadges() {
     clearDeferredQueue();
-    const badges = document.querySelectorAll('.fx-badge');
-    for (let i = 0; i < badges.length; i++) {
-      removeExtensionNode(badges[i]);
-    }
-    const hosts = document.querySelectorAll('[data-fx-raw]');
-    for (let i = 0; i < hosts.length; i++) {
-      delete hosts[i].dataset.fxRaw;
+    const roots = getActiveRoots();
+    for (let r = 0; r < roots.length; r++) {
+      const root = roots[r];
+      const badges = root.querySelectorAll('.fx-badge');
+      for (let i = 0; i < badges.length; i++) {
+        removeExtensionNode(badges[i]);
+      }
+      const hosts = root.querySelectorAll('[data-fx-raw]');
+      for (let i = 0; i < hosts.length; i++) {
+        afterHostBadges.delete(hosts[i]);
+        delete hosts[i].dataset.fxRaw;
+      }
     }
   }
 
   function refreshBadges() {
-    const badges = document.querySelectorAll('.fx-badge');
-    for (let i = 0; i < badges.length; i++) {
-      const badge = badges[i];
-      const val = Number(badge.dataset.fxValue);
-      const code = badge.dataset.fxCode;
-      if (!Number.isFinite(val) || !code) continue;
-      if (code === targetCurrency) {
-        removeExtensionNode(badge);
-        continue;
+    const roots = getActiveRoots();
+    for (let r = 0; r < roots.length; r++) {
+      const badges = roots[r].querySelectorAll('.fx-badge');
+      for (let i = 0; i < badges.length; i++) {
+        const badge = badges[i];
+        const val = Number(badge.dataset.fxValue);
+        const code = badge.dataset.fxCode;
+        if (!Number.isFinite(val) || !code) continue;
+        if (code === targetCurrency) {
+          removeExtensionNode(badge);
+          continue;
+        }
+        populateBadgeContent(badge, {
+          value: val,
+          code,
+          raw: badge.dataset.fxRaw || '',
+          isAmbiguousYen: badge.dataset.fxAmbiguousYen === '1'
+        });
       }
-      populateBadgeContent(badge, {
-        value: val,
-        code,
-        raw: badge.dataset.fxRaw || '',
-        isAmbiguousYen: badge.dataset.fxAmbiguousYen === '1'
-      });
     }
   }
 
@@ -568,33 +863,41 @@
 
   function flushDirtyScans() {
     dirtyTimer = null;
-    if (!autoEnabled || dirtyRoots.size === 0) {
+    if (!isAutoActiveOnThisPage() || dirtyRoots.size === 0) {
       dirtyRoots.clear();
       return;
     }
 
-    const roots = Array.from(dirtyRoots).filter((el) => el && document.contains(el));
+    const roots = Array.from(dirtyRoots).filter((el) => el && isNodeConnected(el));
     dirtyRoots.clear();
     if (roots.length === 0) return;
 
     // 去重：若某节点已被其他脏祖先包含则跳过重复扫描
     const minimalRoots = roots.filter((el) => {
-      return !roots.some((other) => other !== el && other.contains(el));
+      return !roots.some((other) => other !== el && other.contains && other.contains(el));
     });
 
-    const { prevHint, nextHint } = refreshPageYenProfile(minimalRoots[0]);
-    if (prevHint !== nextHint && nextHint && document.body) {
-      scanSubtree(document.body, true);
-      return;
+    const curLang = (document.documentElement && document.documentElement.lang || '').toLowerCase();
+    const needYenProfile = pageEnv.pageYenHint === null ||
+      curLang !== pageEnv.docLang ||
+      minimalRoots.some((el) => el.textContent && /[¥￥]/.test(el.textContent));
+
+    if (needYenProfile) {
+      const { prevHint, nextHint } = refreshPageYenProfile(minimalRoots[0]);
+      if (prevHint !== nextHint && nextHint && document.body) {
+        scanSubtree(document.body, true);
+        return;
+      }
     }
 
+    const sharedCtx = { budgetState: { activeCount: getActiveBadgeCount() }, styleCache: new WeakMap() };
     for (let i = 0; i < minimalRoots.length; i++) {
-      scanSubtree(minimalRoots[i], true);
+      scanSubtree(minimalRoots[i], true, sharedCtx);
     }
   }
 
   function scheduleDirtyScan(node) {
-    if (!autoEnabled || !node) return;
+    if (!isAutoActiveOnThisPage() || !node) return;
     const el = node.nodeType === 1 ? node : node.parentElement;
     if (!el || isInsideExtensionUI(el)) return;
     // 若改动发生在已有 data-fx-raw 容器内，向上回溯到该容器根以便比对 SKU 新旧指纹
@@ -606,7 +909,7 @@
   }
 
   const observer = new MutationObserver((mutations) => {
-    if (!autoEnabled) return;
+    if (!isAutoActiveOnThisPage()) return;
     const externalRemovalBatch = new Set();
     for (let i = 0; i < mutations.length; i++) {
       const m = mutations[i];
@@ -619,6 +922,16 @@
           scheduleDirtyScan(m.target);
         }
       } else if (m.type === 'childList') {
+        if (m.removedNodes && m.removedNodes.length > 0) {
+          for (let j = 0; j < m.removedNodes.length; j++) {
+            const rem = m.removedNodes[j];
+            if (rem && rem.nodeType === 1 && !isInsideExtensionUI(rem) && afterHostBadges.has(rem)) {
+              removeExtensionNode(afterHostBadges.get(rem));
+              afterHostBadges.delete(rem);
+            }
+          }
+        }
+
         let hasHostAdded = false;
         let hasElementAdded = false;
         if (m.addedNodes && m.addedNodes.length > 0) {
@@ -651,15 +964,28 @@
     }
   });
 
+  const OBSERVER_OPTS = {
+    childList: true,
+    subtree: true,
+    characterData: true,
+    attributes: true,
+    attributeFilter: ['class', 'style', 'hidden', 'aria-hidden']
+  };
+
+  function observeShadowRoot(sr) {
+    if (autoActiveOnPage && sr && isNodeConnected(sr.host)) {
+      try {
+        observer.observe(sr, OBSERVER_OPTS);
+      } catch (e) {}
+    }
+  }
+
   function startObserver() {
     if (!document.body) return;
     observer.disconnect();
-    observer.observe(document.body, {
-      childList: true,
-      subtree: true,
-      characterData: true,
-      attributes: true,
-      attributeFilter: ['class', 'style', 'hidden', 'aria-hidden']
+    observer.observe(document.body, OBSERVER_OPTS);
+    knownShadowRoots.forEach((sr) => {
+      observeShadowRoot(sr);
     });
   }
 
@@ -672,6 +998,37 @@
     }
   }
 
+  let autoActiveOnPage = false;
+
+  function syncAutoRuntimeState() {
+    const shouldBeActive = isAutoActiveOnThisPage();
+    if (shouldBeActive && !autoActiveOnPage) {
+      autoActiveOnPage = true;
+      if (!FXS.isCacheValidForToday(latestCache)) {
+        triggerDailyEnsureIfStale();
+      }
+      ensurePageEnv();
+      if (document.body) {
+        scanSubtree(document.body);
+        startObserver();
+      }
+    } else if (!shouldBeActive && autoActiveOnPage) {
+      autoActiveOnPage = false;
+      stopObserver();
+      clearBadges();
+    }
+  }
+
+  function triggerDailyEnsureIfStale() {
+    try {
+      if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.sendMessage) {
+        chrome.runtime.sendMessage({ type: 'FX_ENSURE_DAILY', trigger: 'content-init' }, () => {
+          void chrome.runtime.lastError;
+        });
+      }
+    } catch (e) {}
+  }
+
   // ---------- 划选即时卡片（明皮强隔离 + 零 innerHTML + 实时同步） ----------
   function hideSelUI() {
     clearSelectionTimer();
@@ -682,10 +1039,19 @@
     activeCardUpdater = null;
   }
 
-  function clampPos(x, y, w, h) {
+  function getViewportSize() {
+    const docEl = document.documentElement;
     return {
-      x: Math.max(8, Math.min(x, window.innerWidth - w - 8)),
-      y: Math.max(8, Math.min(y, window.innerHeight - h - 8))
+      vw: (docEl && docEl.clientWidth) || window.innerWidth || 1024,
+      vh: (docEl && docEl.clientHeight) || window.innerHeight || 768
+    };
+  }
+
+  function clampPos(x, y, w, h) {
+    const { vw, vh } = getViewportSize();
+    return {
+      x: Math.max(8, Math.min(x, vw - w - 8)),
+      y: Math.max(8, Math.min(y, vh - h - 8))
     };
   }
 
@@ -708,12 +1074,14 @@
     }
 
     let contextStr = text;
+    let parentEl = null;
     try {
       const container = sel.getRangeAt(0).commonAncestorContainer;
-      const parentEl = container.nodeType === 3 ? container.parentElement : container;
+      parentEl = container.nodeType === 3 ? container.parentElement : container;
       if (parentEl) contextStr = FXP.extractCleanText(parentEl, 120);
     } catch (e) {}
 
+    ensurePageEnv(parentEl || document);
     let info = FXP.parseSinglePrice(text, contextStr, pageEnv);
 
     // 纯数字手动兜底模式
@@ -897,20 +1265,49 @@
     mainBox.appendChild(mainRow);
     mainBox.appendChild(subEl);
 
-    // 4. 底部操作栏
+    // 4. 底部操作栏（含按站点停用/恢复开关）
     const actions = document.createElement('div');
     actions.className = 'fx-card-actions';
 
+    const leftMeta = document.createElement('div');
+    leftMeta.className = 'fx-card-actions-left';
+
+    const showSiteToggle = Boolean(pageEnv.host && (autoEnabled || isCurrentHostDisabled()));
     const hint = document.createElement('span');
     hint.className = 'fx-card-hint';
-    hint.textContent = '已同步至弹窗 · 打开即缓存';
+    hint.textContent = showSiteToggle ? '已同步' : '已同步至弹窗 · 打开即缓存';
+    leftMeta.appendChild(hint);
+
+    let siteToggleBtn = null;
+    if (showSiteToggle) {
+      siteToggleBtn = document.createElement('button');
+      siteToggleBtn.type = 'button';
+      siteToggleBtn.className = 'fx-site-toggle-btn';
+      const syncSiteToggleLabel = () => {
+        const off = isCurrentHostDisabled();
+        siteToggleBtn.textContent = off ? '在此站恢复微标' : '在此站停用';
+        siteToggleBtn.title = off
+          ? `在 ${pageEnv.host} 重新启用自动价格微标`
+          : `在 ${pageEnv.host} 停用自动价格微标（划词换算不受影响）`;
+      };
+      syncSiteToggleLabel();
+      siteToggleBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const toggled = FXS.toggleDisabledHost(disabledHosts, pageEnv.host);
+        disabledHosts = toggled.list;
+        FXS.safeStorageSetWithQuotaGuard({ [FXS.KEYS.DISABLED_HOSTS]: disabledHosts });
+        syncSiteToggleLabel();
+        syncAutoRuntimeState();
+      });
+      leftMeta.appendChild(siteToggleBtn);
+    }
 
     const copyBtn = document.createElement('button');
     copyBtn.type = 'button';
     copyBtn.className = 'fx-copy-btn';
     copyBtn.textContent = '复制金额';
 
-    actions.appendChild(hint);
+    actions.appendChild(leftMeta);
     actions.appendChild(copyBtn);
 
     card.appendChild(header);
@@ -934,7 +1331,7 @@
 
       const isSame = activeCode === targetCurrency;
       const converted = isSame ? info.value : FXC.convertAmount(rates, info.value, activeCode, targetCurrency);
-      const formattedVal = FXC.fmtAmount(converted, { code: tgtCur.code });
+      const formattedVal = FXC.fmtAmount(converted, { code: tgtCur.code, adaptiveMicro: true });
 
       mainValEl.textContent = formattedVal;
 
@@ -948,6 +1345,10 @@
       if (cnyBtn) cnyBtn.classList.toggle('active', activeCode === 'CNY');
       if (jpyBtn) jpyBtn.classList.toggle('active', activeCode === 'JPY');
       curSelect.value = activeCode;
+      if (siteToggleBtn) {
+        const off = isCurrentHostDisabled();
+        siteToggleBtn.textContent = off ? '在此站恢复微标' : '在此站停用';
+      }
 
       copyBtn.onclick = () => {
         if (navigator.clipboard && navigator.clipboard.writeText) {
@@ -976,22 +1377,25 @@
     renderCardView();
     activeCardUpdater = renderCardView;
 
-    const cardW = 288;
-    const cardH = (cnyBtn ? 204 : 172);
+    // 挂载后读取真实 offsetWidth / offsetHeight 做翻转与可视区边界钳位（扣除滚动条宽度）
+    card.style.visibility = 'hidden';
+    document.body.appendChild(card);
+    const cardW = card.offsetWidth || 288;
+    const cardH = card.offsetHeight || (cnyBtn ? 204 : 172);
+    const { vh } = getViewportSize();
     let top = rect.bottom + 8;
-    if (top + cardH > window.innerHeight) {
+    if (top + cardH > vh - 8) {
       top = Math.max(8, rect.top - cardH - 8);
     }
     const pos = clampPos(rect.left, top, cardW, cardH);
     card.style.left = `${pos.x}px`;
     card.style.top = `${pos.y}px`;
-
-    document.body.appendChild(card);
+    card.style.visibility = '';
     selCard = card;
   }
 
   document.addEventListener('mouseup', (e) => {
-    if (isInsideExtensionUI(e.target)) return;
+    if (isEventInsideExtensionUI(e)) return;
     clearSelectionTimer();
     selectionTimer = setTimeout(() => {
       selectionTimer = null;
@@ -1001,11 +1405,21 @@
 
   function handleOutsidePointerDown(e) {
     if (!selCard) return;
-    if (isInsideExtensionUI(e.target)) return;
+    if (isEventInsideExtensionUI(e)) return;
     hideSelUI();
   }
   document.addEventListener('pointerdown', handleOutsidePointerDown, { capture: true });
   document.addEventListener('mousedown', handleOutsidePointerDown, { capture: true });
+
+  window.addEventListener('scroll', (e) => {
+    if (!selCard) return;
+    if (e && e.target && e.target !== document && e.target !== window && isEventInsideExtensionUI(e)) return;
+    hideSelUI();
+  }, { passive: true, capture: true });
+
+  window.addEventListener('resize', () => {
+    if (selCard) hideSelUI();
+  }, { passive: true });
 
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') hideSelUI();
@@ -1013,30 +1427,19 @@
 
   // ---------- 初始化与跨端存储监听 ----------
   async function init() {
-    refreshPageEnv();
-
     const stored = await FXS.safeStorageGet([
       FXS.KEYS.CACHE,
       FXS.KEYS.LAST,
       FXS.KEYS.PAGE_AUTO,
-      FXS.KEYS.TARGET
+      FXS.KEYS.TARGET,
+      FXS.KEYS.DISABLED_HOSTS
     ]);
 
     const cache = stored[FXS.KEYS.CACHE];
+    latestCache = cache || null;
     if (FXS.isCacheUsable(cache)) {
       rates = Object.assign({}, FXC.FALLBACK.rates, cache.rates, { USD: 1.0 });
       rateDate = cache.date || FXC.FALLBACK.date;
-    }
-
-    // DIAG-12：若跨自然日或尚无今日缓存，通知 Service Worker 懒触发单飞更新
-    if (!FXS.isCacheValidForToday(cache)) {
-      try {
-        if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.sendMessage) {
-          chrome.runtime.sendMessage({ type: 'FX_ENSURE_DAILY', trigger: 'content-init' }, () => {
-            void chrome.runtime.lastError;
-          });
-        }
-      } catch (e) {}
     }
 
     if (FXC.isValidCurrency(stored[FXS.KEYS.TARGET])) {
@@ -1046,11 +1449,31 @@
       lastUsedCurrency = stored[FXS.KEYS.LAST].currency;
     }
     autoEnabled = stored[FXS.KEYS.PAGE_AUTO] === true;
+    disabledHosts = FXS.sanitizeDisabledHosts(stored[FXS.KEYS.DISABLED_HOSTS]);
 
-    // DIAG-03：仅在 autoEnabled === true 时才扫描并开启 MutationObserver
-    if (autoEnabled && document.body) {
-      scanSubtree(document.body);
-      startObserver();
+    // 仅在自动标牌启用且当前域名未停用时才采样页面环境、唤醒日同步并开启扫描/监听
+    syncAutoRuntimeState();
+
+    if (
+      typeof chrome !== 'undefined' &&
+      chrome.runtime &&
+      chrome.runtime.onMessage &&
+      typeof window !== 'undefined' &&
+      window === window.top
+    ) {
+      chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+        if (msg && msg.type === 'FX_GET_PAGE_STATUS') {
+          sendResponse({
+            ok: true,
+            host: pageEnv.host,
+            disabled: isCurrentHostDisabled(),
+            autoEnabled,
+            badgeCount: getActiveBadgeCount()
+          });
+          return false;
+        }
+        return false;
+      });
     }
 
     if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.onChanged) {
@@ -1060,9 +1483,10 @@
         if (changes[FXS.KEYS.CACHE] && changes[FXS.KEYS.CACHE].newValue) {
           const c = changes[FXS.KEYS.CACHE].newValue;
           if (FXS.isCacheUsable(c)) {
+            latestCache = c;
             rates = Object.assign({}, FXC.FALLBACK.rates, c.rates, { USD: 1.0 });
             rateDate = c.date || rateDate;
-            if (autoEnabled) refreshBadges();
+            if (isAutoActiveOnThisPage()) refreshBadges();
             // DIAG-12：实时重绘已打开的划选浮层
             if (activeCardUpdater) activeCardUpdater();
           }
@@ -1070,7 +1494,7 @@
 
         if (changes[FXS.KEYS.TARGET] && FXC.isValidCurrency(changes[FXS.KEYS.TARGET].newValue)) {
           targetCurrency = changes[FXS.KEYS.TARGET].newValue;
-          if (autoEnabled) {
+          if (isAutoActiveOnThisPage()) {
             clearBadges();
             if (document.body) scanSubtree(document.body);
           }
@@ -1084,20 +1508,15 @@
           }
         }
 
+        if (changes[FXS.KEYS.DISABLED_HOSTS] !== undefined) {
+          disabledHosts = FXS.sanitizeDisabledHosts(changes[FXS.KEYS.DISABLED_HOSTS].newValue);
+          syncAutoRuntimeState();
+          if (activeCardUpdater) activeCardUpdater();
+        }
+
         if (changes[FXS.KEYS.PAGE_AUTO] !== undefined) {
-          const on = changes[FXS.KEYS.PAGE_AUTO].newValue === true;
-          if (on && !autoEnabled) {
-            autoEnabled = true;
-            refreshPageEnv();
-            if (document.body) {
-              scanSubtree(document.body);
-              startObserver();
-            }
-          } else if (!on && autoEnabled) {
-            autoEnabled = false;
-            stopObserver();
-            clearBadges();
-          }
+          autoEnabled = changes[FXS.KEYS.PAGE_AUTO].newValue === true;
+          syncAutoRuntimeState();
         }
       });
     }

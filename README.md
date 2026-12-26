@@ -14,10 +14,13 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-0d9488.svg)](./LICENSE)
 [![Manifest V3](https://img.shields.io/badge/Chrome-Manifest%20V3-2563eb.svg)](./manifest.json)
+[![Chrome Web Store](https://img.shields.io/badge/Chrome%20Web%20Store-Install-0f766e.svg)](https://chromewebstore.google.com/detail/fxpeek-%E6%B1%87%E7%8E%87%E5%BF%AB%E6%8D%B7%E6%8D%A2%E7%AE%97/aafailikghbkfjkhcjpkajmdbkjbedei)
 [![Zero Dependencies](https://img.shields.io/badge/Dependencies-Zero-059669.svg)](#隐私与权限透明说明)
 [![35 Currencies](https://img.shields.io/badge/Currencies-35-475569.svg)](#核心特性)
 
 <p>
+  <a href="https://chromewebstore.google.com/detail/fxpeek-%E6%B1%87%E7%8E%87%E5%BF%AB%E6%8D%B7%E6%8D%A2%E7%AE%97/aafailikghbkfjkhcjpkajmdbkjbedei"><strong>Chrome 商店一键安装</strong></a>
+  &nbsp;&nbsp;·&nbsp;&nbsp;
   <a href="https://fxpeek.ause.cc"><strong>产品官网 &amp; 在线试算</strong></a>
   &nbsp;&nbsp;·&nbsp;&nbsp;
   <a href="https://github.com/zhuzhuyule/FxPeek/releases/latest">下载最新版 (.zip)</a>
@@ -33,14 +36,14 @@
 
 ## 核心特性
 
-- **网页外币无感标牌与划词浮卡**：自动识别美元、欧元、日元、英镑、港币等 35 种全球主流货币价格并在旁挂载轻量折算微标；兼容裸 `¥` 页面语境区分（日本区定价页识别 `JPY`，中文站严防误报）、无障碍 `sr-only` 双轨去重及 React / Vue / Incremental DOM 水合自愈；点击微标或划词即弹出可交互即时折算浮卡。
+- **网页外币无感标牌与划词浮卡**：自动识别美元、欧元、日元、英镑、港币、韩元等 35 种全球主流货币价格并在旁挂载轻量折算微标；兼容复合 `ISO+符号`（如 `HKD$120` / `$120 CAD`）、欧式整元横线（`€ 19,-` / `CHF 49.-`）、量级后缀（`$120K` / `1,280万円`）、微单价（`$0.00025`）、拆分 DOM 价格节点、裸 `¥` 页面语境区分、无障碍 `sr-only` 双轨去重及 React / Vue / Incremental DOM 水合自愈；支持按站点一键停用与窄容器防撑破保护。
 - **2+1 三连参照与智能避重**：主换算结果卡下联实时展示第三参考币种（默认 `USD`）；当源币种或目标币种与参考偏好碰撞时，按 `USD → EUR → CNY → GBP` 队列自动派生避重并标注「自动避重」，绝不篡改已存偏好。
-- **常用价默认折叠微条**：默认以单行微胶囊呈现高频金额，为最近转化留出更多可视空间；展开后支持 5 列网格管理、自定义增删与一键恢复默认。
+- **常用价默认折叠微条 & 安全四则运算**：主金额框内置零 `eval` 四则运算（如 `4.99 * 12`、`29.9 + 6.5`）；常用价默认以单行微胶囊呈现高频金额，展开后支持 5 列网格管理、本地化格式新增与一键恢复默认。
 - **源/目标接缝一键互换**：卡片接缝居中悬浮原生 SVG 双箭互换按钮，全行数档位零遮挡，一键原子互换源/目标币种并同步落盘。
 - **`480×596` 拖拽缩放 + 零权限独立小窗**：支持左下/右下角与边缘无抖动拖拽调节弹窗尺寸并自动持久化；顶栏一键弹出独立小窗（`BroadcastChannel` 单例唤醒、解除 Chrome Popup 高度限制），与主弹窗实时同步且不新增任何权限。
-- **最近转化 Pin 监控与近 14 天 / 自固定日 / 近 30 天 SVG 走势**：独立配额 `6 Pin + 6 普通 LRU`，汇率刷新后全列表实时重算并展示相对 Pin 基准涨跌幅（方向 SVG + 去歧义语义色）；Hover 已固定记录即弹出原生纯 SVG 折线走势图。
+- **最近转化 Pin 监控与交互式 SVG 走势**：独立配额 `6 Pin + 6 普通 LRU`，汇率刷新后全列表实时重算并展示相对 Pin 基准涨跌幅（方向 SVG + 去歧义语义色）；Hover 已固定记录即弹出原生纯 SVG 折线走势图，支持悬停十字准星查看逐日汇率与折算金额。
 - **全键盘 5 列选币器与 1~6 行快捷源区**：35 币种统一排序、6 列快捷瓦片（1~6 行可调）与 6 档相关性实时搜索选币器，支持 IME 防误触与跨组循环键盘导航。
-- **浅/深双皮自动跟随系统**：无多余开关，默认干净浅色明皮，同时通过 `prefers-color-scheme` 实时适配深色模式与宿主页面样式强隔离。
+- **浅/深双皮自动跟随系统**：无多余开关，默认干净浅色明皮，同时通过 `prefers-color-scheme` 实时适配深色模式与宿主页面样式强隔离；自动探测平台旗帜 Emoji 字形缺失并平滑回退双字母徽标。
 
 ---
 
@@ -73,15 +76,19 @@
 
 ## 30 秒快速安装
 
-### 方式一：下载 Release 压缩包（推荐）
+### 方式一：Chrome 应用商店一键安装（推荐）
 
-1. 前往 [GitHub Releases](https://github.com/zhuzhuyule/FxPeek/releases/latest) 下载最新版 **`FxPeek-v1.6.1.zip`** 并解压到本地目录；
+前往 [Chrome Web Store - FxPeek](https://chromewebstore.google.com/detail/fxpeek-%E6%B1%87%E7%8E%87%E5%BF%AB%E6%8D%B7%E6%8D%A2%E7%AE%97/aafailikghbkfjkhcjpkajmdbkjbedei) 点击「添加至 Chrome」，后续自动静默更新。
+
+### 方式二：下载 Release 压缩包
+
+1. 前往 [GitHub Releases](https://github.com/zhuzhuyule/FxPeek/releases/latest) 下载最新版 **`FxPeek-v1.8.0.zip`** 并解压到本地目录；
 2. 在 Chrome / Edge / Brave 地址栏打开 `chrome://extensions/`；
 3. 开启右上角 **「开发者模式」**；
 4. 点击 **「加载已解压的扩展程序」**，选择刚刚解压出的目录；
 5. 点击浏览器右上角扩展拼图图标，将 **FxPeek** 固定到工具栏即可使用。
 
-### 方式二：通过 Git 源码加载
+### 方式三：通过 Git 源码加载
 
 ```bash
 git clone https://github.com/zhuzhuyule/FxPeek.git
@@ -110,7 +117,18 @@ FxPeek 坚持最小权限原则：**零埋点、零追踪、零外部 CDN / 第�
 ## 版本演进历史
 
 <details>
-<summary>展开查看 v1.6.1 ~ v1.3.0 更新记录</summary>
+<summary>展开查看 v1.8.0 ~ v1.3.0 更新记录</summary>
+
+### v1.8.0
+- **网页识别全面升级**：新增优先级 6 复合 `ISO + 符号` / `符号 + 数字 + ISO` 识别（修复 `HKD$120` 漏识及 `HKD $120` / `$120 CAD` / `$9.990 CLP` 误判美元）；补全韩文 `원`、欧洲/瑞士/北欧整元横线（`€ 19,-` / `CHF 49.-` / `SEK 199:-`）、微单价 6 位小数（`$0.00025/1K tokens`）及量级后缀（`$120K` / `$1.5M` / `1,280万円` / `¥5亿`）；新增拆分 DOM 价格序列识别与 SaaS/VPS 计费短语过滤，支持穿透 open ShadowRoot。
+- **P0 修复与性能重构**：修复瑞郎撇号逗号小数（`1'299,50`）、新增常用价漏传 `currencyHint`、MV3 Service Worker 快照未 `await` 与多价格自由文本锚点失配；自动标牌关闭/停用时实现零 DOM 扫描，新增 `styleCache` 计算样式缓存与 `extractStructuredPriceText` 早停短路；修复窄容器微标撑爆布局及 `TWD` 等缺失旗帜字形的豆腐块回退。
+- **交互进阶（零新增权限）**：主金额框内置零 `eval` 安全四则运算（支持 `+ - * / ( )` 与 `=` 快捷求值）；支持按站点域名一键停用/恢复自动微标（浮卡与弹窗底栏双入口）；新增首次安装自动折算引导条；原生 SVG 走势图新增悬停十字准星与逐日汇率读数；优化 `388px` 窄窗副栏挤压，并补齐基于 Node 内置 `node:test` 的零依赖自动化回归测试。
+
+### v1.7.1
+- 新增底栏赞助、GitHub Issue 与邮箱反馈入口，精简商店扩展摘要。
+
+### v1.7.0
+- 全球 35 种货币完整本地化数字格式（5 大分组/小数体系：英美逗号点、欧式/土耳其点逗号、空格逗号、瑞士撇号与印度 `2-2-3`），全面统一展示、输入、粘贴与复制语义。
 
 ### v1.6.1
 - 优化顶栏布局间距：将品牌标题区（`FxPeek v1.6.1`）与功能切换区（`快捷换算` / `汇率一览`）调整为靠左紧凑编组，右侧操作区稳固贴右，在 `388px` 紧凑宽、默认 `480×596` 及独立小窗宽屏下均保持均衡视觉层次与零横向溢出。
