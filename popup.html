@@ -12,7 +12,7 @@
   <header class="fx-topbar">
     <div class="fx-brand-group">
       <h1 class="fx-title">FxPeek</h1>
-      <span class="fx-version-tag">v1.6.1</span>
+      <span id="appVersionTag" class="fx-version-tag">v1.8.0</span>
     </div>
 
     <nav class="fx-seg-tabs" role="tablist" aria-label="功能视图切换">
@@ -45,6 +45,12 @@
       </button>
     </div>
   </header>
+
+  <div id="fxAutoOnboardBar" class="fx-onboard-bar" role="region" aria-label="自动折算功能提示" hidden>
+    <span class="fx-onboard-text">开启右上角「自动」，网页外币价格旁将自动显示本币折算</span>
+    <button id="fxOnboardEnableBtn" type="button" class="fx-onboard-btn">立即开启</button>
+    <button id="fxOnboardCloseBtn" type="button" class="fx-onboard-close" aria-label="关闭提示" title="关闭">×</button>
+  </div>
 
   <main class="fx-main">
     <!-- 快捷换算 Tab -->
@@ -314,6 +320,7 @@
   <footer class="fx-footer">
     <div class="fx-footer-meta">
       <span id="cacheTimeLine" class="fx-cache-time">汇率更新于 —（每日自动更新）</span>
+      <button id="siteAutoToggleBtn" type="button" class="fx-site-pill" hidden></button>
       <span id="footerSource" class="fx-footer-source" title="数据来源：open.er-api 全球多源与 Frankfurter（欧洲央行参考价）">ECB · 多源</span>
     </div>
     <nav class="fx-support-bar" aria-label="支持与反馈">

@@ -252,11 +252,93 @@
     return _cachedWindowsFlagFallback;
   }
 
+  // 单旗帜 Emoji 字形渲染探测：识别国行 macOS / 部分 Linux 缺失的彩色旗帜（如 TWD 豆腐块 ☒ 或拆成双字母）
+  const _flagSupportCache = Object.create(null);
+  let _flagProbeCanvas = null;
+  let _flagProbeCtx = null;
+  let _flagProbeUsWidth = 0;
+
+  function ensureFlagProbeCtx() {
+    if (_flagProbeCtx !== null) return _flagProbeCtx;
+    try {
+      if (typeof document === 'undefined' || typeof document.createElement !== 'function') {
+        _flagProbeCtx = false;
+        return false;
+      }
+      const canvas = document.createElement('canvas');
+      canvas.width = 20;
+      canvas.height = 16;
+      const ctx = canvas.getContext && canvas.getContext('2d', { willReadFrequently: true });
+      if (!ctx || typeof ctx.getImageData !== 'function') {
+        _flagProbeCtx = false;
+        return false;
+      }
+      _flagProbeCanvas = canvas;
+      _flagProbeCtx = ctx;
+      ctx.font = '14px "Apple Color Emoji", "Noto Color Emoji", "Segoe UI Emoji", sans-serif';
+      ctx.textBaseline = 'top';
+      _flagProbeUsWidth = Number(ctx.measureText('🇺🇸').width) || 0;
+      return ctx;
+    } catch (e) {
+      _flagProbeCtx = false;
+      return false;
+    }
+  }
+
+  function isFlagEmojiSupported(flagEmoji) {
+    if (shouldUseRegionBadge()) return false;
+    if (!flagEmoji || typeof flagEmoji !== 'string') return false;
+    if (Object.prototype.hasOwnProperty.call(_flagSupportCache, flagEmoji)) {
+      return _flagSupportCache[flagEmoji];
+    }
+    if (typeof document === 'undefined' || typeof document.createElement !== 'function') {
+      return true;
+    }
+    const ctx = ensureFlagProbeCtx();
+    if (!ctx) return true;
+    try {
+      ctx.clearRect(0, 0, _flagProbeCanvas.width, _flagProbeCanvas.height);
+      ctx.font = '14px "Apple Color Emoji", "Noto Color Emoji", "Segoe UI Emoji", sans-serif';
+      ctx.textBaseline = 'top';
+      if (_flagProbeUsWidth > 0) {
+        const w = Number(ctx.measureText(flagEmoji).width) || 0;
+        if (w > _flagProbeUsWidth * 1.38) {
+          _flagSupportCache[flagEmoji] = false;
+          return false;
+        }
+      }
+      ctx.fillText(flagEmoji, 1, 1);
+      const data = ctx.getImageData(0, 0, 20, 16).data;
+      let visiblePixels = 0;
+      let chromaticPixels = 0;
+      for (let i = 0; i < data.length; i += 4) {
+        const a = data[i + 3];
+        if (a <= 32) continue;
+        visiblePixels++;
+        const r = data[i];
+        const g = data[i + 1];
+        const b = data[i + 2];
+        const max = r > g ? (r > b ? r : b) : (g > b ? g : b);
+        const min = r < g ? (r < b ? r : b) : (g < b ? g : b);
+        if (max - min > 18) {
+          chromaticPixels++;
+          if (chromaticPixels >= 2) break;
+        }
+      }
+      const supported = visiblePixels > 0 && chromaticPixels >= 2;
+      _flagSupportCache[flagEmoji] = supported;
+      return supported;
+    } catch (e) {
+      _flagSupportCache[flagEmoji] = false;
+      return false;
+    }
+  }
+
   function createFlagEl(doc, code) {
     const cur = findCurrency(code);
     const el = doc.createElement('span');
     el.setAttribute('aria-hidden', 'true');
-    if (shouldUseRegionBadge()) {
+    if (shouldUseRegionBadge() || !isFlagEmojiSupported(cur.flag)) {
       el.className = 'fx-flag fx-flag-region';
       el.textContent = cur.regionCode;
     } else {
@@ -435,6 +517,9 @@
 
   function formatCurrencyOption(code) {
     const c = findCurrency(code);
+    if (shouldUseRegionBadge() || !isFlagEmojiSupported(c.flag)) {
+      return `${c.symbol} ${c.code} ${c.name}`;
+    }
     return `${c.symbol} ${c.flag} ${c.code} ${c.name}`;
   }
 
@@ -455,7 +540,7 @@
    * 兼容签名：
    * - fmtAmount(n) / fmtAmount(n, digits) -> 默认 FMT_EN + digits ?? 2
    * - fmtAmount(n, code) -> 按 code 的 numFmt 与 decimals
-   * - fmtAmount(n, { code, digits, group, decimal, grouping }) -> 允许按需覆盖
+   * - fmtAmount(n, { code, digits, group, decimal, grouping, adaptiveMicro }) -> 允许按需覆盖
    */
   function fmtAmount(n, digitsOrOpts) {
     if (!Number.isFinite(n)) return '—';
@@ -466,6 +551,7 @@
     let groupSep = baseFmt.group;
     let decimalSep = baseFmt.decimal;
     let grouping = baseFmt.grouping;
+    let adaptiveMicro = false;
 
     if (typeof digitsOrOpts === 'number') {
       d = digitsOrOpts;
@@ -485,10 +571,26 @@
       d = typeof digitsOrOpts.digits === 'number'
         ? digitsOrOpts.digits
         : (code ? decimalsOf(code) : 2);
+      adaptiveMicro = digitsOrOpts.adaptiveMicro === true;
     }
 
     const safeDigits = Number.isInteger(d) && d >= 0 ? Math.min(20, d) : 2;
-    const absFixed = Math.abs(n).toFixed(safeDigits);
+    const absVal = Math.abs(n);
+    let absFixed = absVal.toFixed(safeDigits);
+
+    if (adaptiveMicro && n !== 0 && Number(absFixed) === 0) {
+      const microDigits = Math.min(6, Math.max(safeDigits, Math.ceil(-Math.log10(absVal)) + 1));
+      absFixed = absVal.toFixed(microDigits);
+      if (absFixed.includes('.')) {
+        const splitMicro = absFixed.split('.');
+        let frac = splitMicro[1];
+        while (frac.length > safeDigits && frac.endsWith('0')) {
+          frac = frac.slice(0, -1);
+        }
+        absFixed = frac.length > 0 ? `${splitMicro[0]}.${frac}` : splitMicro[0];
+      }
+    }
+
     const isNeg = n < 0 && Number(absFixed) !== 0;
 
     const parts = absFixed.split('.');
@@ -554,6 +656,7 @@
     numberFormatOf,
     symLenTier,
     shouldUseRegionBadge,
+    isFlagEmojiSupported,
     createFlagEl,
     getGroupedCurrencies,
     filterCurrencies,

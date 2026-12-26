@@ -52,13 +52,27 @@
   margin-left: 4px !important;
   vertical-align: middle !important;
   white-space: nowrap !important;
-  flex-shrink: 0 !important;
+  flex-shrink: 1 !important;
+  min-width: 0 !important;
+  max-width: 100% !important;
+  overflow: hidden !important;
   user-select: none !important;
   cursor: pointer !important;
   font-variant-numeric: tabular-nums !important;
   font-feature-settings: "tnum" 1 !important;
   box-sizing: border-box !important;
   transition: background-color 120ms ease, border-color 120ms ease !important;
+}
+
+.fx-badge.fx-badge--compact {
+  padding: 0 4px !important;
+  margin-left: 3px !important;
+  gap: 1.5px !important;
+  font-size: clamp(10px, 0.74em, 12px) !important;
+}
+
+.fx-badge.fx-badge--compact .fx-flag {
+  display: none !important;
 }
 
 .fx-badge * {
@@ -75,16 +89,20 @@
 .fx-badge-approx {
   color: #475569 !important;
   font-weight: 600 !important;
+  flex-shrink: 0 !important;
 }
 
 .fx-badge-sym {
   font-weight: 800 !important;
   color: #115E59 !important;
+  flex-shrink: 0 !important;
 }
 
 .fx-badge-val {
   font-weight: 700 !important;
   color: #0F766E !important;
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
   font-variant-numeric: tabular-nums !important;
   font-feature-settings: "tnum" 1 !important;
 }
@@ -338,10 +356,45 @@
   gap: 6px !important;
 }
 
+.fx-card-actions-left {
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: 6px !important;
+  min-width: 0 !important;
+  flex: 1 1 auto !important;
+  overflow: hidden !important;
+}
+
 .fx-card-hint {
   font-size: 10.5px !important;
   color: #526071 !important;
   white-space: nowrap !important;
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
+}
+
+.fx-site-toggle-btn {
+  height: 20px !important;
+  padding: 0 6px !important;
+  border-radius: 5px !important;
+  border: 1px solid #CBD5E1 !important;
+  background: #F8FAFC !important;
+  color: #475569 !important;
+  font-size: 10px !important;
+  font-weight: 600 !important;
+  line-height: 1 !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  cursor: pointer !important;
+  white-space: nowrap !important;
+  flex-shrink: 0 !important;
+  transition: background-color 110ms ease, border-color 110ms ease, color 110ms ease !important;
+}
+
+.fx-site-toggle-btn:hover {
+  background: #FEF2F2 !important;
+  border-color: #FECACA !important;
+  color: #B91C1C !important;
 }
 
 .fx-copy-btn {
@@ -499,6 +552,18 @@
 
   .fx-card-hint {
     color: #8B9BB0 !important;
+  }
+
+  .fx-site-toggle-btn {
+    border: 1px solid #334155 !important;
+    background: #1C2632 !important;
+    color: #CBD5E1 !important;
+  }
+
+  .fx-site-toggle-btn:hover {
+    background: #3B1219 !important;
+    border-color: #7F1D1D !important;
+    color: #FCA5A5 !important;
   }
 
   .fx-copy-btn {

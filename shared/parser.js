@@ -18,31 +18,57 @@
   ]);
 
   /**
-   * 本地化数字解析（DIAG-10）
+   * 本地化数字解析（DIAG-10 + v1.8.0 量级后缀 / 欧式整元横线 / 微单价 6 位小数 / 瑞郎撇号逗号修复）
    * 兼容：
-   * - 英美：1,299.50 / 1,299 / 19.99
-   * - 欧式：1.299,50 / 19,99 / 1.299.000,50 / 1.299（欧式币种）
+   * - 英美：1,299.50 / 1,299 / 19.99 / 0.00025
+   * - 欧式：1.299,50 / 19,99 / 1.299.000,50 / 1.299（欧式币种）/ 19,- / 1.299,-
    * - 空格/窄不换行空格千分位：1 299 / 1\u00A0299,50 / 1\u202F299.50（脏串 12 34 拒收）
-   * - 瑞郎撇号：1'299.50 / 1\u2019299.50 / 1\u2018299.50
+   * - 瑞郎撇号：1'299.50 / 1'299,50 / 1\u2019299.50 / 1'299.-
    * - 印度 2-2-3：1,23,456 / 12,34,567.89（拒收 12,34.56 错位串）
    * - 前导零逗号小数：0,125 -> 0.125（根治 1000× 放大）
+   * - 量级后缀：120K / 1.5M / 2.4B / 1,280万 / 5亿
    */
   function parseLocalizedNumber(numStr, currencyHint) {
     if (typeof numStr !== 'string') return null;
     const trimmed = numStr.trim();
-    if (!trimmed || !/^\d[\d.,\u00A0\u202F '\u2019\u2018]*$/.test(trimmed)) return null;
+    if (!trimmed) return null;
 
-    // 瑞郎撇号分支（ASCII 直撇号 + 弯撇号 U+2019/U+2018）：1'299.50 / 1\u2019299,50
-    if (/['\u2019\u2018]/.test(trimmed)) {
-      if (!/^[1-9]\d{0,2}(?:['\u2019\u2018]\d{3})+(?:[.,]\d{1,5})?$/.test(trimmed)) return null;
-      const apostropheVal = Number(trimmed.replace(/['\u2019\u2018]/g, ''));
+    // 1. 可选量级后缀提取（严守首尾为数字，防误吃非数值文本）
+    let stem = trimmed;
+    let multiplier = 1;
+    const magMatch = stem.match(/^(\d(?:.*\d)?)(?:\s*(万|萬|亿|億)|([bB][nN]|[mM][nN]|[kKmMbB]))$/);
+    if (magMatch) {
+      stem = magMatch[1].trim();
+      const unit = (magMatch[2] || magMatch[3] || '').toLowerCase();
+      if (unit === 'k') multiplier = 1e3;
+      else if (unit === 'm' || unit === 'mn') multiplier = 1e6;
+      else if (unit === 'b' || unit === 'bn') multiplier = 1e9;
+      else if (unit === '万' || unit === '萬') multiplier = 1e4;
+      else if (unit === '亿' || unit === '億') multiplier = 1e8;
+    }
+
+    // 2. 欧洲/瑞士/北欧整元尾部横线归一（19,- / 1.299,- / 49.- / 49.– / 199:-）
+    if (/,[\-\u2013\u2014]$/.test(stem)) {
+      stem = stem.replace(/,[\-\u2013\u2014]$/, ',00');
+    } else if (/\.[\-\u2013\u2014]$/.test(stem)) {
+      stem = stem.replace(/\.[\-\u2013\u2014]$/, '.00');
+    } else if (/:[\-\u2013\u2014]$/.test(stem)) {
+      stem = stem.replace(/:[\-\u2013\u2014]$/, '');
+    }
+
+    if (!stem || !/^\d[\d.,\u00A0\u202F '\u2019\u2018]*$/.test(stem)) return null;
+
+    // 瑞郎撇号分支（ASCII 直撇号 + 弯撇号 U+2019/U+2018）：1'299.50 / 1'299,50 / 1\u2019299,50
+    if (/['\u2019\u2018]/.test(stem)) {
+      if (!/^[1-9]\d{0,2}(?:['\u2019\u2018]\d{3})+(?:[.,]\d{1,6})?$/.test(stem)) return null;
+      const apostropheVal = Number(stem.replace(/['\u2019\u2018]/g, '').replace(',', '.')) * multiplier;
       return Number.isFinite(apostropheVal) ? apostropheVal : null;
     }
 
     // 空格千分位分支：先严格校验再去空白（防 12 34 被静默拼接成 1234）
-    let cleaned = trimmed;
+    let cleaned = stem;
     if (/[\u00A0\u202F ]/.test(cleaned)) {
-      if (!/^[1-9]\d{0,2}(?:[\u00A0\u202F ]\d{3})+(?:[.,]\d{1,5})?$/.test(cleaned)) return null;
+      if (!/^[1-9]\d{0,2}(?:[\u00A0\u202F ]\d{3})+(?:[.,]\d{1,6})?$/.test(cleaned)) return null;
       cleaned = cleaned.replace(/[\u00A0\u202F ]/g, '');
     }
     if (!cleaned || !/^\d[\d.,]*$/.test(cleaned)) return null;
@@ -57,10 +83,10 @@
       if (lastComma > lastDot) {
         // 欧式：1.299,50 -> 1299.50
         canonical = cleaned.replace(/\./g, '').replace(/,/g, '.');
-      } else if (/^[1-9]\d{0,2}(?:,\d{3})+(?:\.\d{1,5})?$/.test(cleaned)) {
+      } else if (/^[1-9]\d{0,2}(?:,\d{3})+(?:\.\d{1,6})?$/.test(cleaned)) {
         // 英美：1,299.50 -> 1299.50
         canonical = cleaned.replace(/,/g, '');
-      } else if (/^[1-9]\d?(?:,\d{2})*,\d{3}(?:\.\d{1,5})?$/.test(cleaned)) {
+      } else if (/^[1-9]\d?(?:,\d{2})*,\d{3}(?:\.\d{1,6})?$/.test(cleaned)) {
         // 印度 2-2-3：1,23,456.78 -> 123456.78（拒收 12,34.56 错位串）
         canonical = cleaned.replace(/,/g, '');
       } else {
@@ -73,8 +99,8 @@
       } else if (/^[1-9]\d?(?:,\d{2})*,\d{3}$/.test(cleaned)) {
         // 印度纯整数 2-2-3：1,23,456 -> 123456
         canonical = cleaned.replace(/,/g, '');
-      } else if (/^\d+,\d{1,5}$/.test(cleaned)) {
-        // 欧式小数：19,99 / 1299,5 / 0,125 / 0,00029（上限放宽至 5 位支持汇率回环）
+      } else if (/^\d+,\d{1,6}$/.test(cleaned)) {
+        // 欧式小数：19,99 / 1299,5 / 0,125 / 0,00029（上限放宽至 6 位支持微单价与汇率回环）
         canonical = cleaned.replace(',', '.');
       } else {
         return null;
@@ -86,14 +112,14 @@
       } else if (/^[1-9]\d{0,2}\.\d{3}$/.test(cleaned) && currencyHint && EURO_DOT_THOUSAND_CODES.has(currencyHint)) {
         // 单段欧式千分位：1.299 € / Rp 50.000 / 97.500 CLP（CHF/ZAR 严禁加入）
         canonical = cleaned.replace(/\./g, '');
-      } else if (/^\d+\.\d{1,5}$/.test(cleaned)) {
+      } else if (/^\d+\.\d{1,6}$/.test(cleaned)) {
         canonical = cleaned;
       } else {
         return null;
       }
     }
 
-    const val = Number(canonical);
+    const val = Number(canonical) * multiplier;
     return Number.isFinite(val) ? val : null;
   }
 
@@ -359,7 +385,7 @@
       return 'JPY';
     }
 
-    const hasCnWords = /(包邮|免运费|现价|售价|原价|券后|到手价|人民币|满减|月销|折后|\bCNY\b|\bRMB\b)/.test(combined);
+    const hasCnWords = /(包邮|免运费|现价|售价|原价|券后|到手价|人民币|满减|月销|折后|\d+\s*亿|\bCNY\b|\bRMB\b)/.test(combined);
     if (hasCnWords) {
       return 'CNY';
     }
@@ -416,18 +442,22 @@
 
   // ---------- 正则词表编译（DIAG-07 / DIAG-08 / DIAG-09 / DIAG-10） ----------
 
-  // 严格数字模式（NUM_CORE 不含前后边界）——FXPEEK-I18N-NUMFMT 新增印度 2-2-3 与瑞郎撇号 3-3 分支；
-  // NUM_TAIL_BOUNDED（供前置符号 *_BEFORE，仅尾边界）/ NUM_BOUNDED（供后置符号 *_AFTER，前后双边界）：
+  const MAX_PARSE_AMOUNT = 99999999999;
+
+  // 严格数字模式（NUM_CORE 不含前后边界）——FXPEEK-I18N-NUMFMT + v1.8.0：
+  // 支持印度 2-2-3、瑞郎撇号 3-3、前导零 3~6 位微单价（0.00025）、欧式整元横线（19,- / 49.- / 199:-）与量级后缀（K/M/B/万/亿）；
+  // NUM_TAIL_BOUNDED（仅尾边界）/ NUM_BOUNDED（前后双边界）：
   // 尾边界 (?![\d.,]|['\u2019\u2018]\d) 防撇号截断（1'299 不截为 1），
   // 前边界 (?<![\d.,]|\d['\u2019\u2018]) 防组内截断且放行单引号包裹 '$100'。
   const NUM_CORE = '(?:' +
-    '\\d{1,3}(?:,\\d{3})+(?:\\.\\d{1,2})?' +
+    '\\d{1,3}(?:,\\d{3})+(?:\\.\\d{1,2}|[.,:][\\-\\u2013\\u2014])?' +
     '|\\d{1,2}(?:,\\d{2})*,\\d{3}(?:\\.\\d{1,2})?' +
-    '|\\d{1,3}(?:[\'\\u2019\\u2018]\\d{3})+(?:[.,]\\d{1,2})?' +
-    '|\\d{1,3}(?:\\.\\d{3})+(?:,\\d{1,2})?' +
-    '|\\d{1,3}(?:[\\u00A0\\u202F ]\\d{3})+(?:[.,]\\d{1,2})?' +
-    '|\\d+(?:[.,]\\d{1,2})?' +
-  ')';
+    '|\\d{1,3}(?:[\'\\u2019\\u2018]\\d{3})+(?:[.,]\\d{1,2}|[.,:][\\-\\u2013\\u2014])?' +
+    '|\\d{1,3}(?:\\.\\d{3})+(?:,\\d{1,2}|[.,:][\\-\\u2013\\u2014])?' +
+    '|\\d{1,3}(?:[\\u00A0\\u202F ]\\d{3})+(?:[.,]\\d{1,2}|[.,:][\\-\\u2013\\u2014])?' +
+    '|0[.,]\\d{3,6}' +
+    '|\\d+(?:[.,]\\d{1,2}|[.,:][\\-\\u2013\\u2014])?' +
+  ')(?:\\s*(?:万|萬|亿|億)|(?:[bB][nN]|[mM][nN]|[kKmMbB])(?![A-Za-z]))?';
 
   const NUM_TAIL_BOUNDED = '(' + NUM_CORE + ')(?![\\d.,]|[\'\\u2019\\u2018]\\d)';
   const NUM_BOUNDED = '(?<![\\d.,]|\\d[\'\\u2019\\u2018])(' + NUM_CORE + ')(?![\\d.,]|[\'\\u2019\\u2018]\\d)';
@@ -488,6 +518,7 @@
     '£': 'GBP',
     '¥': 'YEN_AMBIGUOUS',
     '円': 'JPY',
+    '원': 'KRW',
     '₩': 'KRW',
     '₺': 'TRY',
     '₱': 'PHP',
@@ -498,7 +529,7 @@
     '₪': 'ILS'
   };
   const RE_GRAPHIC_BEFORE = new RegExp('(?<![A-Za-z])([$€£¥₩₺₱฿₽₹₫₪])\\s*' + NUM_BOUNDED, 'g');
-  const RE_GRAPHIC_AFTER = new RegExp(NUM_BOUNDED + '\\s*([$€£¥円₩₺₱฿₽₹₫₪])(?![A-Za-z])', 'g');
+  const RE_GRAPHIC_AFTER = new RegExp(NUM_BOUNDED + '\\s*([$€£¥円원₩₺₱฿₽₹₫₪])(?![A-Za-z])', 'g');
 
   // 3) 字母/变音符号货币（RM / Rp / zł / Kč / Ft / kr / R）—— 严格大小写与边界
   // FXPEEK-I18N-NUMFMT：*_BEFORE 改接 NUM_TAIL_BOUNDED（无前置 lookbehind，根治 Rp.50.000 / kr.1.299,50
@@ -513,6 +544,55 @@
   const ISO_ALT = ISO_CODES.join('|');
   const RE_ISO_BEFORE = new RegExp('(?<![A-Za-z])(' + ISO_ALT + ')(?![A-Za-z])\\s*:?\\s*' + NUM_BOUNDED, 'g');
   const RE_ISO_AFTER = new RegExp(NUM_BOUNDED + '\\s*(?<![A-Za-z])(' + ISO_ALT + ')(?![A-Za-z])', 'g');
+
+  // 4b) 复合 ISO + 符号（priority 6，根治 HKD$120 漏识及 HKD $120 / $120 CAD / $9.990 CLP 误判 USD）
+  const DOLLAR_COMPAT_ISOS = new Set(['USD', 'CAD', 'AUD', 'HKD', 'TWD', 'SGD', 'NZD', 'MXN', 'CLP', 'BRL']);
+  const YEN_COMPAT_ISOS = new Set(['JPY', 'CNY']);
+  const POUND_COMPAT_ISOS = new Set(['GBP', 'EGP']);
+  const KR_COMPAT_ISOS = new Set(['SEK', 'NOK', 'DKK']);
+  const NATIVE_SYM_ISO_MAP = {
+    '€': 'EUR',
+    '₩': 'KRW',
+    '원': 'KRW',
+    '円': 'JPY',
+    '₺': 'TRY',
+    '₱': 'PHP',
+    '฿': 'THB',
+    '₽': 'RUB',
+    '₹': 'INR',
+    '₫': 'VND',
+    '₪': 'ILS',
+    'Rp': 'IDR',
+    'Rp.': 'IDR',
+    'RM': 'MYR',
+    'zł': 'PLN',
+    'Kč': 'CZK',
+    'Ft': 'HUF',
+    'R': 'ZAR',
+    'SFr': 'CHF',
+    'SFr.': 'CHF'
+  };
+
+  function resolveIsoAndSymbol(isoRaw, symRaw) {
+    const iso = isoRaw === 'RMB' ? 'CNY' : isoRaw;
+    const sym = String(symRaw || '').replace(/\s+/g, '');
+    if (!iso || !sym) return null;
+    if (sym === '$') return DOLLAR_COMPAT_ISOS.has(iso) ? iso : null;
+    const prefCode = resolvePrefixedSymCode(sym);
+    if (prefCode) return prefCode === iso ? iso : null;
+    if (sym === '¥') return YEN_COMPAT_ISOS.has(iso) ? iso : null;
+    if (sym === '£') return POUND_COMPAT_ISOS.has(iso) ? iso : null;
+    if (sym === 'kr' || sym === 'kr.') return KR_COMPAT_ISOS.has(iso) ? iso : null;
+    if (Object.prototype.hasOwnProperty.call(NATIVE_SYM_ISO_MAP, sym)) {
+      return NATIVE_SYM_ISO_MAP[sym] === iso ? iso : null;
+    }
+    return null;
+  }
+
+  const COMPAT_SYM_ALT = PREFIXED_SYM_ALT + '|SFr\\.?|Rp\\.?|RM|zł|Kč|Ft|kr\\.?|[$€£¥₩₺₱฿₽₹₫₪R]';
+  const RE_ISO_SYM_BEFORE = new RegExp('(?<![A-Za-z])(' + ISO_ALT + ')\\s*(' + COMPAT_SYM_ALT + ')\\s*' + NUM_TAIL_BOUNDED, 'g');
+  const RE_SYM_ISO_AFTER = new RegExp('(?<![A-Za-z])(' + COMPAT_SYM_ALT + ')\\s*' + NUM_TAIL_BOUNDED + '\\s*(?<![A-Za-z])(' + ISO_ALT + ')(?![A-Za-z])', 'g');
+  const RE_KR_ISO_AFTER = new RegExp(NUM_BOUNDED + '\\s*(kr\\.?)\\s*(SEK|NOK|DKK)(?![A-Za-z])', 'g');
 
   // 5) 多字中文货币全称（由 ALL_CURRENCIES 自动编译，允许前置与后置）
   const ZH_MULTI_MAP = Object.create(null);
@@ -566,7 +646,7 @@
 
     function pushCandidate(start, end, code, numStr, isAmbiguousYen, priority) {
       const value = parseLocalizedNumber(numStr, code);
-      if (value === null || !Number.isFinite(value) || value <= 0) return;
+      if (value === null || !Number.isFinite(value) || value <= 0 || value > MAX_PARSE_AMOUNT) return;
       candidates.push({
         start,
         end,
@@ -580,7 +660,24 @@
 
     let m;
 
-    // 1. 多字符前缀符号（最高优先级 5）
+    // 0. 复合 ISO + 符号 / 符号 + 数字 + ISO / kr + ISO（最高优先级 6）
+    RE_ISO_SYM_BEFORE.lastIndex = 0;
+    while ((m = RE_ISO_SYM_BEFORE.exec(norm)) !== null) {
+      const resolved = resolveIsoAndSymbol(m[1], m[2]);
+      if (resolved) pushCandidate(m.index, m.index + m[0].length, resolved, m[3], false, 6);
+    }
+    RE_SYM_ISO_AFTER.lastIndex = 0;
+    while ((m = RE_SYM_ISO_AFTER.exec(norm)) !== null) {
+      const resolved = resolveIsoAndSymbol(m[3], m[1]);
+      if (resolved) pushCandidate(m.index, m.index + m[0].length, resolved, m[2], false, 6);
+    }
+    RE_KR_ISO_AFTER.lastIndex = 0;
+    while ((m = RE_KR_ISO_AFTER.exec(norm)) !== null) {
+      const resolved = resolveIsoAndSymbol(m[3], m[2]);
+      if (resolved) pushCandidate(m.index, m.index + m[0].length, resolved, m[1], false, 6);
+    }
+
+    // 1. 多字符前缀符号（优先级 5）
     RE_PREFIXED_SYM_BEFORE.lastIndex = 0;
     while ((m = RE_PREFIXED_SYM_BEFORE.exec(norm)) !== null) {
       const code = resolvePrefixedSymCode(m[1]);
@@ -846,20 +943,33 @@
     return false;
   }
 
-  function isVisuallyHiddenElement(el) {
+  function getCachedComputedStyle(el, styleCache) {
+    if (!el || el.nodeType !== 1) return null;
+    if (styleCache && styleCache.has(el)) {
+      return styleCache.get(el);
+    }
+    let cs = null;
+    if (typeof getComputedStyle === 'function' && el.ownerDocument && el.ownerDocument.defaultView) {
+      try {
+        cs = el.ownerDocument.defaultView.getComputedStyle(el) || null;
+      } catch (e) {
+        cs = null;
+      }
+    }
+    if (styleCache) {
+      styleCache.set(el, cs);
+    }
+    return cs;
+  }
+
+  function isVisuallyHiddenElement(el, styleCache) {
     if (!el || el.nodeType !== 1) return false;
     const cls = getClassString(el);
     if (cls && HIDDEN_CLASS_RE.test(cls)) return true;
     if (el.hidden === true) return true;
     if (el.style && isVisuallyHiddenStyle(el.style)) return true;
-    if (typeof getComputedStyle === 'function' && el.ownerDocument && el.ownerDocument.defaultView) {
-      try {
-        const cs = el.ownerDocument.defaultView.getComputedStyle(el);
-        if (cs && isVisuallyHiddenStyle(cs)) return true;
-      } catch (e) {
-        // 忽略脱离文档的节点
-      }
-    }
+    const cs = getCachedComputedStyle(el, styleCache);
+    if (cs && isVisuallyHiddenStyle(cs)) return true;
     return false;
   }
 
@@ -877,7 +987,7 @@
    * 当 el 无 aria-hidden="true"，且同父级存在非 [data-fx-ui]、带 aria-hidden="true" 且视觉可见的兄弟节点时，
    * 若两者包含相同数值价格或属于单位展开对（"per month" vs "/mo"），判 el 为屏幕阅读器专轨并跳过，防止重复插标。
    */
-  function isA11yScreenReaderTwin(el) {
+  function isA11yScreenReaderTwin(el, styleCache) {
     if (!el || el.nodeType !== 1) return false;
     if (isFxUiNode(el)) return false;
     const selfAriaHidden = el.getAttribute ? String(el.getAttribute('aria-hidden') || '').toLowerCase() : '';
@@ -917,7 +1027,7 @@
       const sib = siblingsToCheck[i];
       const sibAriaHidden = sib.getAttribute ? String(sib.getAttribute('aria-hidden') || '').toLowerCase() : '';
       if (sibAriaHidden !== 'true') continue;
-      if (isVisuallyHiddenElement(sib)) continue;
+      if (isVisuallyHiddenElement(sib, styleCache)) continue;
 
       const sibText = extractCleanText(sib, 160).replace(/\s+/g, ' ').trim();
       if (!sibText || sibText.length > 120) continue;
@@ -945,7 +1055,7 @@
     return false;
   }
 
-  function isStruckElement(el) {
+  function isStruckElement(el, styleCache) {
     if (!el || el.nodeType !== 1) return false;
     const tag = (el.tagName || '').toUpperCase();
     if (STRUCK_TAGS.has(tag)) return true;
@@ -957,35 +1067,52 @@
         return true;
       }
     }
-    if (typeof getComputedStyle === 'function' && el.ownerDocument && el.ownerDocument.defaultView) {
-      try {
-        const cs = el.ownerDocument.defaultView.getComputedStyle(el);
-        if (cs) {
-          const tdl = cs.textDecorationLine || cs.textDecoration || '';
-          if (typeof tdl === 'string' && tdl.includes('line-through')) return true;
-        }
-      } catch (e) {
-        // 忽略脱离文档的节点
-      }
+    const cs = getCachedComputedStyle(el, styleCache);
+    if (cs) {
+      const tdl = cs.textDecorationLine || cs.textDecoration || '';
+      if (typeof tdl === 'string' && tdl.includes('line-through')) return true;
     }
     return false;
   }
 
+  function appendFractionOrText(out, inner, isFractionNode, hasSpaceBefore) {
+    if (isFractionNode && /^\d{2}$/.test(inner)) {
+      const trimmedRight = out.replace(/\s+$/, '');
+      if (/[.,]$/.test(trimmedRight)) {
+        return trimmedRight + inner;
+      }
+      if (/\d$/.test(trimmedRight)) {
+        const isDotGrouped = /\d\.\d{3}$/.test(trimmedRight);
+        const isSpaceGrouped = !isDotGrouped && !/(?:CHF|SFr\.?)\s[^\d]*$/.test(trimmedRight) &&
+          /\d[\u00A0\u202F ]\d{3}$/.test(trimmedRight);
+        return trimmedRight + (isDotGrouped || isSpaceGrouped ? ',' : '.') + inner;
+      }
+    }
+    if (hasSpaceBefore && out && !/\s$/.test(out)) {
+      return out + ' ' + inner;
+    }
+    return out + inner;
+  }
+
   /**
-   * 结构化提取元素可见价格文本（DIAG-04 + DIAG-05 + v1.4.1）：
+   * 结构化提取元素可见价格文本（DIAG-04 + DIAG-05 + v1.4.1 + v1.8.0 早停短路与样式缓存）：
    * 1. 跳过 .fx-badge、script/style、视觉隐藏子节点及无障碍双轨屏幕阅读器兄弟节点
    * 2. 当外层非划线元素时，排除内部 <del>/<s>/<strike> 及 CSS line-through 划线原价
    * 3. 识别整数后紧跟的 2 位 <sup> / .fraction / .cents 小数节点，自动补齐小数点 '.' 防放大 100 倍
    */
-  function extractStructuredPriceText(rootEl) {
+  function extractStructuredPriceText(rootEl, opts) {
     if (!rootEl) return '';
-    const rootIsStruck = isStruckElement(rootEl);
+    const maxLen = (opts && typeof opts.maxLen === 'number' && opts.maxLen > 0) ? opts.maxLen : 0;
+    const styleCache = (opts && opts.styleCache) || null;
+    const rootIsStruck = isStruckElement(rootEl, styleCache);
     let out = '';
+    let aborted = false;
 
     function walk(node) {
-      if (!node) return;
+      if (!node || aborted) return;
       if (node.nodeType === 3) {
         out += node.nodeValue || '';
+        if (maxLen > 0 && out.length > maxLen) aborted = true;
         return;
       }
       if (node.nodeType !== 1) return;
@@ -995,49 +1122,39 @@
 
       const cls = getClassString(node);
       if (isFxUiNode(node)) return;
-      if (node !== rootEl && (isVisuallyHiddenElement(node) || isA11yScreenReaderTwin(node))) return;
-      if (node !== rootEl && !rootIsStruck && isStruckElement(node)) return;
+      if (node !== rootEl && (isVisuallyHiddenElement(node, styleCache) || isA11yScreenReaderTwin(node, styleCache))) return;
+      if (node !== rootEl && !rootIsStruck && isStruckElement(node, styleCache)) return;
 
-      // FXPEEK-I18N-NUMFMT：SUP / 小数类节点 / 紧跟 [.,] 后的纯 2 位 <span> 均视为小数节点
+      // FXPEEK-I18N-NUMFMT：SUP / 小数类节点始终视为小数；普通 2 位 <span> 仅在紧贴前序数字或紧跟 [.,] 后才视为小数节点
       const inner = (node.textContent || '').trim();
-      const isFractionNode = node !== rootEl && (
-        tag === 'SUP' ||
-        FRACTION_CLASS_RE.test(cls) ||
-        (tag === 'SPAN' && /^\d{2}$/.test(inner))
+      const isExplicitFraction = tag === 'SUP' || FRACTION_CLASS_RE.test(cls);
+      const isPlainSpanFraction = tag === 'SPAN' && !isExplicitFraction && (/\d$/.test(out) || /[.,]\s*$/.test(out));
+      const isFractionNode = node !== rootEl && /^\d{2}$/.test(inner) && (
+        isExplicitFraction || isPlainSpanFraction
       );
-      if (isFractionNode && /^\d{2}$/.test(inner)) {
-        const trimmedRight = out.replace(/\s+$/, '');
-        if (/[.,]$/.test(trimmedRight)) {
-          // 已显式以小数符结尾（如 1.299, <span>99</span>€）：去尾部空白直接拼接，不漏识
-          out = trimmedRight + inner;
-          return;
-        }
-        if (/\d$/.test(trimmedRight)) {
-          // 无小数符：按整数末段形态定界 —— 点千分位（1.299）或空格千分位非 CHF（1 299）补 ','，否则补 '.'
-          const isDotGrouped = /\d\.\d{3}$/.test(trimmedRight);
-          const isSpaceGrouped = !isDotGrouped && !/(?:CHF|SFr\.?)\s[^\d]*$/.test(trimmedRight) &&
-            /\d[\u00A0\u202F ]\d{3}$/.test(trimmedRight);
-          out = trimmedRight + (isDotGrouped || isSpaceGrouped ? ',' : '.') + inner;
-          return;
-        }
+      if (isFractionNode) {
+        out = appendFractionOrText(out, inner, true, false);
+        if (maxLen > 0 && out.length > maxLen) aborted = true;
+        return;
       }
 
       const children = node.childNodes || [];
       for (let i = 0; i < children.length; i++) {
         walk(children[i]);
+        if (aborted) return;
       }
     }
 
     walk(rootEl);
+    if (aborted) return '';
     return out.replace(/\s+/g, ' ').trim();
   }
 
   /**
-   * 校验容器提取文本是否主要由价格构成（DIAG-06：替换固定 8 字符差）
-   * 去除常见价格前后缀（起/税込/税抜/含税/包邮/每件/mo/month/yr/from/approx/~）后判断有效占比
+   * 校验容器提取文本是否主要由价格构成（DIAG-06：替换固定 8 字符差 + v1.8.0 SaaS/VPS 计费短语）
+   * 去除常见价格前后缀（起/税込/税抜/含税/包邮/每件/mo/month/yr/billed annually/excl. VAT 等）后判断有效占比
    */
-  // FXPEEK-I18N-NUMFMT：增补欧土计费周期后缀（土耳其 /ay /yıl、德 /Monat /Jahr、法 /mois、西 /mes、荷波 /mies.）
-  const PRICE_AFFIX_RE = /(?:起|税込|税抜|含税|包邮|到手价|券后|现价|售价|约|仅售|低至|每件|每月|每年|\/mo(?:nth)?|\/yr|\/year|\/wk|\/week|\/ay|\/yıl|\/Monat|\/Jahr|\/mois|\/mes|\/mies\.?|per\s+(?:month|year|day|item)|each|from|starting\s+at|approx\.?|only|now|[~～+()（）【】[\]:：·•\-–—])/gi;
+  const PRICE_AFFIX_RE = /(?:起|税込|税抜|含税|包邮|到手价|券后|现价|售价|约|仅售|低至|每件|每月|每年|billed\s+(?:annually|yearly|monthly|quarterly)|(?:incl|excl|inc|exc)\.?\s*(?:vat|tax|gst|iva|mwst)\.?|\b(?:vat|tax|gst)\b|save\s+\d+%|\boff\b|\/mo(?:nth)?|\/yr|\/year|\/wk|\/week|\/ay|\/yıl|\/Monat|\/Jahr|\/mois|\/mes|\/mies\.?|(?:per|\/)\s*(?:user|seat|member|month|year|day|hour|item|vcpu|core|gb|tb|mb|instance|node|host|device|domain|site|license|credit|token)s?|each|from|starting\s+at|approx\.?|only|now|[~～+(),（）【】[\]:：·•\-–—])/gi;
 
   function isPriceContainerTextValid(fullText, matchedRaw) {
     if (!fullText || !matchedRaw) return false;
@@ -1049,8 +1166,8 @@
     return (strippedRaw.length / strippedFull.length) >= 0.55;
   }
 
-  function extractStructuredPrice(rootEl, env) {
-    const text = extractStructuredPriceText(rootEl);
+  function extractStructuredPrice(rootEl, env, styleCache) {
+    const text = extractStructuredPriceText(rootEl, { maxLen: 96, styleCache });
     if (!text || text.length > 80) return null;
     const matches = findPriceMatches(text, text, env);
     if (matches.length !== 1) return null;
@@ -1060,6 +1177,172 @@
       text,
       info
     };
+  }
+
+  const SPLIT_RUN_BREAK_TAGS = new Set([
+    'DIV', 'P', 'UL', 'OL', 'LI', 'TABLE', 'TBODY', 'THEAD', 'TFOOT', 'TR', 'TD', 'TH',
+    'SECTION', 'ARTICLE', 'HEADER', 'FOOTER', 'NAV', 'ASIDE', 'MAIN', 'FORM', 'BR', 'HR',
+    'SCRIPT', 'STYLE', 'NOSCRIPT', 'SVG'
+  ]);
+
+  function joinSplitRunTokens(tokens) {
+    let out = '';
+    for (let i = 0; i < tokens.length; i++) {
+      const tok = tokens[i];
+      const hasSpace = i > 0 && tok.spaceBefore;
+      const useFraction = Boolean(
+        tok.isExplicitFraction ||
+        (tok.isPlainSpanTwoDigit && (!hasSpace || /[.,]\s*$/.test(out)))
+      );
+      if (useFraction) {
+        out = appendFractionOrText(out, tok.text, true, false);
+      } else {
+        out = appendFractionOrText(out, tok.text, false, hasSpace);
+      }
+    }
+    return out.replace(/\s+/g, ' ').trim();
+  }
+
+  /**
+   * 识别相邻行内拆分价格子节点序列（如 <span>$</span><span>19</span><sup>99</sup> 或含其他已标微标同级时的主价格）。
+   * 仅匹配每个单节点均无法独立命中价格、拼接 2~4 个相邻节点后唯一命中合法价格的区段。
+   */
+  function findSplitChildPriceRuns(parentEl, env, styleCache) {
+    if (!parentEl || parentEl.nodeType !== 1 || !parentEl.childNodes) return [];
+    const childNodes = parentEl.childNodes;
+    if (childNodes.length < 2 || childNodes.length > 24) return [];
+
+    const segments = [];
+    let currentSeg = [];
+    let pendingSpace = false;
+
+    const flushSeg = () => {
+      if (currentSeg.length >= 2) {
+        segments.push(currentSeg);
+      }
+      currentSeg = [];
+      pendingSpace = false;
+    };
+
+    for (let i = 0; i < childNodes.length; i++) {
+      const ch = childNodes[i];
+      if (!ch) continue;
+      if (ch.nodeType === 3) {
+        const raw = ch.nodeValue || '';
+        const trimmed = raw.trim();
+        if (!trimmed) {
+          if (raw.length > 0 && currentSeg.length > 0) pendingSpace = true;
+          continue;
+        }
+        const standalone = findPriceMatches(trimmed, trimmed, env).length > 0;
+        if (standalone) {
+          flushSeg();
+          continue;
+        }
+        currentSeg.push({
+          node: ch,
+          text: trimmed,
+          spaceBefore: pendingSpace || /^\s/.test(raw),
+          isExplicitFraction: false,
+          isPlainSpanTwoDigit: false
+        });
+        pendingSpace = /\s$/.test(raw);
+      } else if (ch.nodeType === 1) {
+        const tag = (ch.tagName || '').toUpperCase();
+        if (isFxUiNode(ch)) {
+          flushSeg();
+          continue;
+        }
+        if (SPLIT_RUN_BREAK_TAGS.has(tag)) {
+          flushSeg();
+          continue;
+        }
+        if (
+          (ch.dataset && ch.dataset.fxRaw) ||
+          (ch.querySelector && ch.querySelector('.fx-badge, [data-fx-raw]'))
+        ) {
+          flushSeg();
+          continue;
+        }
+        if (
+          isVisuallyHiddenElement(ch, styleCache) ||
+          isA11yScreenReaderTwin(ch, styleCache) ||
+          isStruckElement(ch, styleCache)
+        ) {
+          flushSeg();
+          continue;
+        }
+        const rawText = extractStructuredPriceText(ch, { maxLen: 48, styleCache });
+        const trimmed = rawText.trim();
+        if (!trimmed) {
+          flushSeg();
+          continue;
+        }
+        if (findPriceMatches(trimmed, trimmed, env).length > 0) {
+          flushSeg();
+          continue;
+        }
+        const cls = getClassString(ch);
+        const isTwoDigit = /^\d{2}$/.test(trimmed);
+        const isExplicitFraction = isTwoDigit && (tag === 'SUP' || FRACTION_CLASS_RE.test(cls));
+        const isPlainSpanTwoDigit = isTwoDigit && !isExplicitFraction && tag === 'SPAN';
+        currentSeg.push({
+          node: ch,
+          text: trimmed,
+          spaceBefore: pendingSpace,
+          isExplicitFraction,
+          isPlainSpanTwoDigit
+        });
+        pendingSpace = false;
+      } else {
+        flushSeg();
+      }
+    }
+    flushSeg();
+
+    const results = [];
+    for (let s = 0; s < segments.length; s++) {
+      const seg = segments[s];
+      let start = 0;
+      while (start < seg.length - 1) {
+        let best = null;
+        const maxLenToks = Math.min(4, seg.length - start);
+        for (let len = 2; len <= maxLenToks; len++) {
+          const slice = seg.slice(start, start + len);
+          const runText = joinSplitRunTokens(slice);
+          if (!runText || runText.length > 36) continue;
+          const matches = findPriceMatches(runText, runText, env);
+          if (matches.length !== 1) continue;
+          const info = matches[0];
+          if (!isPriceContainerTextValid(runText, info.raw)) continue;
+
+          // 若扩展末位 token 后 matched raw 与 value 完全未变化，保留更短的紧凑匹配区间，避免把长说明文字并入微标锚点
+          if (best && info.raw === best.info.raw && info.value === best.info.value) {
+            continue;
+          }
+          best = {
+            nodes: slice.map((t) => t.node),
+            lastNode: slice[slice.length - 1].node,
+            text: runText,
+            info,
+            endIdx: start + len
+          };
+        }
+        if (best) {
+          results.push({
+            nodes: best.nodes,
+            lastNode: best.lastNode,
+            text: best.text,
+            info: best.info
+          });
+          start = best.endIdx;
+        } else {
+          start++;
+        }
+      }
+    }
+
+    return results;
   }
 
   const api = {
@@ -1075,12 +1358,14 @@
     findPriceMatches,
     parseSinglePrice,
     parsePureNumber,
+    getCachedComputedStyle,
     isVisuallyHiddenElement,
     isA11yScreenReaderTwin,
     isStruckElement,
     extractStructuredPriceText,
     isPriceContainerTextValid,
-    extractStructuredPrice
+    extractStructuredPrice,
+    findSplitChildPriceRuns
   };
 
   root.FXParser = api;

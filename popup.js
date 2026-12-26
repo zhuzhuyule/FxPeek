@@ -197,6 +197,18 @@
   let isAddingAmount = false;
   let ratesSearchKeyword = '';
 
+  // v1.8.0 表达式求值、按站点停用与首次引导状态
+  let activeExpressionState = { isExpression: false, isComplete: false };
+  let autoEnabled = false;
+  let disabledHosts = [];
+  let onboardingDismissed = false;
+  let activeTabHost = '';
+  let activeTabHostDisabled = false;
+
+  function clearExpressionState() {
+    activeExpressionState = { isExpression: false, isComplete: false };
+  }
+
   // v1.6.0 模块 C/D 动效与独立小窗状态
   let swapAnimTimer = null;
   let isPoppingOut = false;
@@ -982,6 +994,7 @@
   function syncAmountInputFullDisplay() {
     const inputEl = $('amountInput');
     if (!inputEl) return;
+    if (activeExpressionState.isExpression && !activeExpressionState.isComplete) return;
     if (amountInputText.trim() === '' || !Number.isFinite(amount)) return;
     const formatted = formatAmountFullDisplay(amount, currency);
     if (formatted === amountInputText) return;
@@ -996,6 +1009,7 @@
   function collapseAmountInputForEdit() {
     const inputEl = $('amountInput');
     if (!inputEl) return;
+    if (activeExpressionState.isExpression) return;
     const srcVal = String(inputEl.value || '');
     if (srcVal.trim() === '') return;
 
@@ -1118,7 +1132,7 @@
     }
 
     const converted = FXC.convertAmount(rates, amount, currency, effectiveThirdCurrency);
-    const formatted = FXC.fmtAmount(converted, { code: thirdCur.code });
+    const formatted = FXC.fmtAmount(converted, { code: thirdCur.code, adaptiveMicro: true });
     const isThirdStale = staleCodes.includes(currency) || staleCodes.includes(effectiveThirdCurrency);
     if (valEl) {
       valEl.textContent = formatted;
@@ -1166,7 +1180,11 @@
       ratesTgtBtn.title = `目标基准：${tgtCur.symbol} ${tgtCur.code} ${tgtCur.name}（点击切换）`;
     }
 
-    $('resultLabel').textContent = `约合${tgtCur.name}`;
+    if (activeExpressionState.isExpression && Number.isFinite(amount)) {
+      $('resultLabel').textContent = `= ${formatAmountFullDisplay(amount, currency)} ${currency} · 约合${tgtCur.name}`;
+    } else {
+      $('resultLabel').textContent = `约合${tgtCur.name}`;
+    }
 
     const valEl = $('resultValue');
     const copyBtn = $('copyResultBtn');
@@ -1182,7 +1200,7 @@
       delete copyBtn.dataset.copyVal;
     } else {
       const converted = isSame ? amount : FXC.convertAmount(rates, amount, currency, targetCurrency);
-      const formatted = FXC.fmtAmount(converted, { code: tgtCur.code });
+      const formatted = FXC.fmtAmount(converted, { code: tgtCur.code, adaptiveMicro: true });
       valEl.textContent = formatted;
       valEl.title = `${tgtCur.symbol} ${formatted} ${tgtCur.code}`;
       applyResultValueTier(formatted);
@@ -1408,6 +1426,7 @@
 
       const applyRecord = () => {
         closeTrendPopoverImmediate();
+        clearExpressionState();
         currency = item.from;
         if (targetCurrency !== item.to) {
           targetCurrency = item.to;
@@ -1622,7 +1641,7 @@
     leftLbl.textContent = `Pin 时 ${FXS.formatMonthDayTime(item.pinnedAt)}`;
     const leftVal = document.createElement('span');
     leftVal.className = 'fx-trend-stat-val';
-    leftVal.textContent = `1=${FXC.fmtRate(delta.baseRate, { code: item.to })} · ${toCur.symbol}${FXC.fmtAmount(pinnedConverted, { code: toCur.code })}`;
+    leftVal.textContent = `1=${FXC.fmtRate(delta.baseRate, { code: item.to })} · ${toCur.symbol}${FXC.fmtAmount(pinnedConverted, { code: toCur.code, adaptiveMicro: true })}`;
     leftCol.appendChild(leftLbl);
     leftCol.appendChild(leftVal);
 
@@ -1633,7 +1652,7 @@
     rightLbl.textContent = '当前实时';
     const rightVal = document.createElement('span');
     rightVal.className = 'fx-trend-stat-val';
-    rightVal.textContent = `1=${FXC.fmtRate(delta.liveRate, { code: item.to })} · ${toCur.symbol}${FXC.fmtAmount(liveConverted, { code: toCur.code })}`;
+    rightVal.textContent = `1=${FXC.fmtRate(delta.liveRate, { code: item.to })} · ${toCur.symbol}${FXC.fmtAmount(liveConverted, { code: toCur.code, adaptiveMicro: true })}`;
     rightCol.appendChild(rightLbl);
     rightCol.appendChild(rightVal);
 
@@ -1662,9 +1681,9 @@
   }
 
   /**
-   * 7 层纯原生 SVG 走势图（244×76，内绘盒 x∈[6,238], y∈[14,62]）
+   * 7 层纯原生 SVG 走势图（244×76，内绘盒 x∈[6,238], y∈[14,62]）+ 交互十字准星（v1.8.0）
    */
-  function buildTrendSparklineSvg(points, item, delta, gradId) {
+  function buildTrendSparklineSvg(points, item, delta, gradId, hoverCallbacks) {
     const W = 244;
     const H = 76;
     const xMin = 6;
@@ -1856,6 +1875,77 @@
     lowLabel.textContent = `低 ${FXC.fmtRate(dataMin, { code: item.to })}`;
     svg.appendChild(lowLabel);
 
+    // Layer 8: 悬停十字准星与透明命中矩形
+    const hoverLayer = createSvgEl('g', {
+      class: 'fx-trend-hover-layer',
+      style: 'visibility: hidden; pointer-events: none;'
+    });
+    const crosshairLine = createSvgEl('line', {
+      class: 'fx-trend-crosshair',
+      x1: '0',
+      x2: '0',
+      y1: String(yTop),
+      y2: String(yBot),
+      stroke: 'var(--fx-trend-baseline-dot)',
+      'stroke-width': '1',
+      'stroke-dasharray': '2.5 2'
+    });
+    const hoverDot = createSvgEl('circle', {
+      class: 'fx-trend-hover-dot',
+      cx: '0',
+      cy: '0',
+      r: '3.2',
+      fill: strokeVar,
+      stroke: 'var(--fx-bg-elevated)',
+      'stroke-width': '1.5'
+    });
+    hoverLayer.appendChild(crosshairLine);
+    hoverLayer.appendChild(hoverDot);
+    svg.appendChild(hoverLayer);
+
+    const hitRect = createSvgEl('rect', {
+      class: 'fx-trend-hit-rect',
+      x: '0',
+      y: '0',
+      width: String(W),
+      height: String(H),
+      fill: 'transparent'
+    });
+    svg.appendChild(hitRect);
+
+    if (coords.length > 0) {
+      svg.addEventListener('pointermove', (e) => {
+        const rect = svg.getBoundingClientRect();
+        if (!rect || !rect.width) return;
+        const relX = ((e.clientX - rect.left) / rect.width) * W;
+        let bestIdx = 0;
+        let bestDist = Infinity;
+        for (let i = 0; i < coords.length; i++) {
+          const d = Math.abs(coords[i].x - relX);
+          if (d < bestDist) {
+            bestDist = d;
+            bestIdx = i;
+          }
+        }
+        const pt = coords[bestIdx];
+        crosshairLine.setAttribute('x1', String(pt.x));
+        crosshairLine.setAttribute('x2', String(pt.x));
+        hoverDot.setAttribute('cx', String(pt.x));
+        hoverDot.setAttribute('cy', String(pt.y));
+        hoverLayer.style.visibility = 'visible';
+        if (hoverCallbacks && typeof hoverCallbacks.onHoverPoint === 'function') {
+          hoverCallbacks.onHoverPoint(pt);
+        }
+      });
+
+      svg.addEventListener('pointerleave', () => {
+        hoverLayer.style.visibility = 'hidden';
+        if (hoverCallbacks && typeof hoverCallbacks.onHoverLeave === 'function') {
+          hoverCallbacks.onHoverLeave();
+        }
+      });
+    }
+
     return svg;
   }
 
@@ -1981,7 +2071,25 @@
       pop.appendChild(buildTrendHeaderEl(item, payload.windowLabel, delta));
       const wrap = document.createElement('div');
       wrap.className = 'fx-trend-svg-wrap';
-      wrap.appendChild(buildTrendSparklineSvg(payload.points, item, delta, `fxTrendGrad-${trendState.requestSeq}`));
+      const footFrag = buildTrendFooterEl(item, delta, payload.sourceLabel);
+      const rightLbl = footFrag.querySelector('.fx-trend-col.is-right .fx-trend-stat-lbl');
+      const rightVal = footFrag.querySelector('.fx-trend-col.is-right .fx-trend-stat-val');
+      const defaultLblText = rightLbl ? rightLbl.textContent : '当前实时';
+      const defaultValText = rightVal ? rightVal.textContent : '';
+      const toCur = FXC.findCurrency(item.to);
+      const hoverCallbacks = {
+        onHoverPoint: (pt) => {
+          if (rightLbl) rightLbl.textContent = pt.day || defaultLblText;
+          if (rightVal) {
+            rightVal.textContent = `1=${FXC.fmtRate(pt.rate, { code: item.to })} · ${toCur.symbol}${FXC.fmtAmount(item.amount * pt.rate, { code: toCur.code, adaptiveMicro: true })}`;
+          }
+        },
+        onHoverLeave: () => {
+          if (rightLbl) rightLbl.textContent = defaultLblText;
+          if (rightVal) rightVal.textContent = defaultValText;
+        }
+      };
+      wrap.appendChild(buildTrendSparklineSvg(payload.points, item, delta, `fxTrendGrad-${trendState.requestSeq}`, hoverCallbacks));
       pop.appendChild(wrap);
       if (payload.footnote) {
         const fn = document.createElement('div');
@@ -1989,7 +2097,7 @@
         fn.textContent = payload.footnote;
         pop.appendChild(fn);
       }
-      pop.appendChild(buildTrendFooterEl(item, delta, payload.sourceLabel));
+      pop.appendChild(footFrag);
     } else if (mode === 'degraded') {
       pop.dataset.state = 'degraded';
       pop.appendChild(buildTrendHeaderEl(item, payload.windowLabel, delta));
@@ -2104,6 +2212,7 @@
   }
 
   function applyCommonAmountValue(n) {
+    clearExpressionState();
     amount = n;
     amountInputText = formatAmountFullDisplay(n, currency);
     $('amountInput').value = amountInputText;
@@ -2251,7 +2360,7 @@
       input.type = 'text';
       input.inputMode = 'decimal';
       input.className = 'fx-amount-inline-input';
-      input.placeholder = '如 19.9';
+      input.placeholder = FXC.numberFormatOf(currency).decimal === ',' ? '如 19,9' : '如 19.9';
       input.setAttribute('aria-label', '输入新常用价');
 
       const okBtn = document.createElement('button');
@@ -2267,7 +2376,7 @@
       cancelBtn.title = '取消';
 
       const submitNewAmount = () => {
-        const res = FXS.validateAndAddCustomAmount(customAmounts, input.value);
+        const res = FXS.validateAndAddCustomAmount(customAmounts, input.value, currency);
         if (!res.ok) {
           editor.classList.add('is-error');
           showToast(res.message || '请输入有效正数', 'error', 1800);
@@ -2451,11 +2560,15 @@
     } catch (_) {
       // ignore runtime access error in sandbox
     }
-    return '1.7.0';
+    return '1.8.0';
   }
 
   function initSupportLinks() {
     const appVersion = getAppVersion();
+    const versionTagEl = $('appVersionTag');
+    if (versionTagEl) {
+      versionTagEl.textContent = `v${appVersion}`;
+    }
     const envPlatform = (typeof navigator !== 'undefined' && navigator.platform) ? String(navigator.platform) : 'unknown';
     const envLang = (typeof navigator !== 'undefined' && navigator.language) ? String(navigator.language) : 'unknown';
 
@@ -2521,6 +2634,55 @@
       srcEl.title = `当前使用备源 Frankfurter（参考日 ${rateDate}），以下币种沿用最近有效缓存：${staleCodes.join(', ')}`;
     } else {
       srcEl.title = `数据来源：open.er-api 全球多源与 Frankfurter（参考日 ${rateDate}）`;
+    }
+  }
+
+  function renderOnboardingBar(hasStoredPageAuto) {
+    const bar = $('fxAutoOnboardBar');
+    if (!bar) return;
+    bar.hidden = !(!hasStoredPageAuto && !onboardingDismissed && !autoEnabled);
+  }
+
+  function renderSiteAutoPill() {
+    const pill = $('siteAutoToggleBtn');
+    if (!pill) return;
+    const show = Boolean(activeTabHost && (autoEnabled || activeTabHostDisabled));
+    pill.hidden = !show;
+    if (!show) return;
+    pill.className = activeTabHostDisabled ? 'fx-site-pill is-disabled' : 'fx-site-pill';
+    pill.textContent = activeTabHostDisabled
+      ? `${activeTabHost} · 已停用`
+      : `${activeTabHost} · 已启用`;
+    pill.title = activeTabHostDisabled
+      ? `点击在 ${activeTabHost} 恢复自动价格微标`
+      : `点击在 ${activeTabHost} 停用自动价格微标`;
+  }
+
+  function queryActiveTabHostStatus() {
+    if (isWindowMode) return;
+    try {
+      if (typeof chrome === 'undefined' || !chrome.tabs || typeof chrome.tabs.query !== 'function') return;
+      chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
+        if (chrome.runtime && chrome.runtime.lastError) return;
+        const tab = Array.isArray(tabs) && tabs[0];
+        if (!tab || typeof tab.id !== 'number') return;
+        try {
+          chrome.tabs.sendMessage(tab.id, { type: 'FX_GET_PAGE_STATUS' }, (res) => {
+            if (chrome.runtime && chrome.runtime.lastError) return;
+            if (res && res.ok && res.host) {
+              const normHost = FXS.normalizeHostname(res.host);
+              if (!normHost) return;
+              activeTabHost = normHost;
+              activeTabHostDisabled = FXS.isHostDisabled(normHost, disabledHosts);
+              renderSiteAutoPill();
+            }
+          });
+        } catch (_) {
+          // 忽略 chrome:// 或受限标签页
+        }
+      });
+    } catch (_) {
+      // ignore
     }
   }
 
@@ -3290,6 +3452,7 @@
     // E2：源与目标同币种时保留全局目标不变，展示 1:1，不记历史
     const res = FXS.resolveCurrencyCollisionOnSourceChange(newCode, targetCurrency);
     currency = res.source;
+    if (Number.isFinite(amount)) clearExpressionState();
     persistLastSelection('popup', true);
     syncAmountInputFullDisplay();
     renderFocusCards();
@@ -3305,6 +3468,7 @@
     const res = FXS.resolveCurrencyCollisionOnTargetChange(currency, targetCurrency, newTarget);
     currency = res.source;
     targetCurrency = res.target;
+    if (Number.isFinite(amount)) clearExpressionState();
     persistTargetCurrency();
     persistLastSelection('popup', true);
     syncAmountInputFullDisplay();
@@ -3353,6 +3517,7 @@
       persistLastSelection('popup', true);
     }
 
+    if (Number.isFinite(amount)) clearExpressionState();
     // 重算全部视图（绝不改动 popularOrder，#quickMoreBtn 自动更新扩展态）
     renderAll();
     syncAmountInputFullDisplay();
@@ -3785,13 +3950,32 @@
     const amountInput = $('amountInput');
 
     amountInput.addEventListener('keydown', (e) => {
-      if (e.key === '-' || e.key === '+' || e.key === 'e' || e.key === 'E') {
+      if (e.key === 'e' || e.key === 'E') {
         e.preventDefault();
         return;
       }
+      if ((e.key === '-' || e.key === '+') && (amountInput.selectionStart || 0) === 0) {
+        e.preventDefault();
+        return;
+      }
+      if (e.key === '=') {
+        e.preventDefault();
+        if (activeExpressionState.isExpression && activeExpressionState.isComplete && Number.isFinite(amount)) {
+          clearExpressionState();
+          flushPendingHistory();
+          syncAmountInputFullDisplay();
+          collapseAmountInputForEdit();
+          renderFocusCards();
+        }
+        return;
+      }
       if (e.key === 'Enter') {
-        flushPendingHistory();
-        syncAmountInputFullDisplay();
+        if (!activeExpressionState.isExpression || activeExpressionState.isComplete) {
+          clearExpressionState();
+          flushPendingHistory();
+          syncAmountInputFullDisplay();
+          renderFocusCards();
+        }
       }
     });
 
@@ -3806,6 +3990,10 @@
         amountInput.value = sanitized.text;
       }
       amountInputText = sanitized.text;
+      activeExpressionState = {
+        isExpression: Boolean(sanitized.isExpression),
+        isComplete: Boolean(sanitized.isCompleteExpression)
+      };
       if (sanitized.clamped) {
         showToast('已达最大输入上限 99,999,999,999', 'warn', 1800);
       }
@@ -3831,8 +4019,13 @@
     });
 
     amountInput.addEventListener('blur', () => {
+      if (activeExpressionState.isExpression && !activeExpressionState.isComplete) {
+        return;
+      }
+      clearExpressionState();
       flushPendingHistory();
       syncAmountInputFullDisplay();
+      renderFocusCards();
     });
 
     amountInput.addEventListener('paste', (e) => {
@@ -3845,6 +4038,7 @@
         return;
       }
       e.preventDefault();
+      clearExpressionState();
       amount = parsed.value;
 
       if (parsed.currency && FXC.isValidCurrency(parsed.currency)) {
@@ -4014,8 +4208,64 @@
     });
 
     $('pageAutoToggle').addEventListener('change', (e) => {
-      FXS.safeStorageSetWithQuotaGuard({ [FXS.KEYS.PAGE_AUTO]: Boolean(e.target.checked) });
+      autoEnabled = Boolean(e.target.checked);
+      onboardingDismissed = true;
+      FXS.safeStorageSetWithQuotaGuard({
+        [FXS.KEYS.PAGE_AUTO]: autoEnabled,
+        [FXS.KEYS.ONBOARDING_DISMISSED]: true
+      });
+      renderOnboardingBar(true);
+      renderSiteAutoPill();
+      if (autoEnabled) {
+        queryActiveTabHostStatus();
+      }
     });
+
+    const onboardEnableBtn = $('fxOnboardEnableBtn');
+    if (onboardEnableBtn) {
+      onboardEnableBtn.addEventListener('click', () => {
+        autoEnabled = true;
+        onboardingDismissed = true;
+        const toggle = $('pageAutoToggle');
+        if (toggle) toggle.checked = true;
+        FXS.safeStorageSetWithQuotaGuard({
+          [FXS.KEYS.PAGE_AUTO]: true,
+          [FXS.KEYS.ONBOARDING_DISMISSED]: true
+        });
+        renderOnboardingBar(true);
+        renderSiteAutoPill();
+        queryActiveTabHostStatus();
+        showToast('已开启网页自动折算微标', '', 1800);
+      });
+    }
+
+    const onboardCloseBtn = $('fxOnboardCloseBtn');
+    if (onboardCloseBtn) {
+      onboardCloseBtn.addEventListener('click', () => {
+        onboardingDismissed = true;
+        FXS.safeStorageSetWithQuotaGuard({ [FXS.KEYS.ONBOARDING_DISMISSED]: true });
+        renderOnboardingBar(false);
+      });
+    }
+
+    const siteAutoToggleBtn = $('siteAutoToggleBtn');
+    if (siteAutoToggleBtn) {
+      siteAutoToggleBtn.addEventListener('click', () => {
+        if (!activeTabHost) return;
+        const toggled = FXS.toggleDisabledHost(disabledHosts, activeTabHost);
+        disabledHosts = toggled.list;
+        activeTabHostDisabled = toggled.disabled;
+        FXS.safeStorageSetWithQuotaGuard({ [FXS.KEYS.DISABLED_HOSTS]: disabledHosts });
+        renderSiteAutoPill();
+        showToast(
+          activeTabHostDisabled
+            ? `已在 ${activeTabHost} 停用自动微标`
+            : `已在 ${activeTabHost} 恢复自动微标`,
+          '',
+          1800
+        );
+      });
+    }
 
     $('refreshBtn').addEventListener('click', handleForceRefreshClick);
 
@@ -4237,8 +4487,27 @@
         }
 
         if (changes[FXS.KEYS.PAGE_AUTO]) {
+          autoEnabled = changes[FXS.KEYS.PAGE_AUTO].newValue === true;
           const toggle = $('pageAutoToggle');
-          if (toggle) toggle.checked = changes[FXS.KEYS.PAGE_AUTO].newValue === true;
+          if (toggle) toggle.checked = autoEnabled;
+          renderOnboardingBar(true);
+          renderSiteAutoPill();
+          if (autoEnabled && !activeTabHost) {
+            queryActiveTabHostStatus();
+          }
+        }
+
+        if (changes[FXS.KEYS.DISABLED_HOSTS]) {
+          disabledHosts = FXS.sanitizeDisabledHosts(changes[FXS.KEYS.DISABLED_HOSTS].newValue);
+          if (activeTabHost) {
+            activeTabHostDisabled = FXS.isHostDisabled(activeTabHost, disabledHosts);
+          }
+          renderSiteAutoPill();
+        }
+
+        if (changes[FXS.KEYS.ONBOARDING_DISMISSED]) {
+          onboardingDismissed = changes[FXS.KEYS.ONBOARDING_DISMISSED].newValue === true;
+          renderOnboardingBar(true);
         }
 
         if (changes[FXS.KEYS.LAST] && changes[FXS.KEYS.LAST].newValue && typeof changes[FXS.KEYS.LAST].newValue === 'object') {
@@ -4251,6 +4520,7 @@
               currency = nextLast.currency;
             }
             if (typeof nextLast.amount === 'number' && Number.isFinite(nextLast.amount) && nextLast.amount >= 0) {
+              clearExpressionState();
               amount = Math.min(nextLast.amount, FXS.MAX_AMOUNT);
               amountInputText = amount === 0 ? '0' : formatAmountFullDisplay(amount, currency);
               if (amountEl) amountEl.value = amountInputText;
@@ -4297,7 +4567,9 @@
       FXS.KEYS.POPUP_SIZE,
       FXS.KEYS.THIRD_REF_ENABLED,
       FXS.KEYS.THIRD_REF_CURRENCY,
-      FXS.KEYS.AMOUNTS_EXPANDED
+      FXS.KEYS.AMOUNTS_EXPANDED,
+      FXS.KEYS.DISABLED_HOSTS,
+      FXS.KEYS.ONBOARDING_DISMISSED
     ]);
 
     if (!isWindowMode) {
@@ -4346,6 +4618,9 @@
     recentHistory = FXS.sanitizeRecentHistory(stored[FXS.KEYS.RECENT]);
     customAmounts = FXS.resolveCustomAmounts(stored[FXS.KEYS.CUSTOM_AMOUNTS]);
     amountsExpanded = FXS.resolveAmountsExpanded(stored[FXS.KEYS.AMOUNTS_EXPANDED]);
+    autoEnabled = stored[FXS.KEYS.PAGE_AUTO] === true;
+    disabledHosts = FXS.sanitizeDisabledHosts(stored[FXS.KEYS.DISABLED_HOSTS]);
+    onboardingDismissed = stored[FXS.KEYS.ONBOARDING_DISMISSED] === true;
 
     const last = stored[FXS.KEYS.LAST];
     if (last && typeof last === 'object') {
@@ -4389,12 +4664,15 @@
       }
     }
 
-    $('pageAutoToggle').checked = stored[FXS.KEYS.PAGE_AUTO] === true;
+    $('pageAutoToggle').checked = autoEnabled;
     $('amountInput').value = amountInputText;
 
+    renderOnboardingBar(stored[FXS.KEYS.PAGE_AUTO] !== undefined);
+    renderSiteAutoPill();
     renderRowsStepper();
     buildQuickGrid();
     renderAll();
+    queryActiveTabHostStatus();
 
     if (!isTodayValid) {
       ensureDailyRatesInBackground();

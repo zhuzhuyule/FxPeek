@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "FxPeek - 汇率快捷换算",
-  "version": "1.7.1",
+  "version": "1.8.0",
   "description": "网页外币价格旁自动显示本币折算，支持全球 35 种货币本地数字格式与 14/30 天汇率走势，纯本地零追踪。",
   "homepage_url": "https://github.com/zhuzhuyule/FxPeek",
   "permissions": [
